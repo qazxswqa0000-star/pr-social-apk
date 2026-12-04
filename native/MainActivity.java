@@ -28,6 +28,7 @@ public class MainActivity extends BridgeActivity {
     private WebView igWebView;
     private LinearLayout browserOverlay;
     private FrameLayout browserContainer;
+    private Button topActionBtn;
     private Handler handler = new Handler(Looper.getMainLooper());
     private boolean isRunning = false;
     private int completedTasks = 0;
@@ -36,7 +37,6 @@ public class MainActivity extends BridgeActivity {
     private boolean waitingForIg = false;
     private Random random = new Random();
 
-    // GitHub Raw URL for live remote updates without APK rebuild
     private static final String REMOTE_ENGINE_URL =
             "https://raw.githubusercontent.com/qazxswqa0000-star/pr-social-apk/main/www/engine.js";
 
@@ -88,14 +88,22 @@ public class MainActivity extends BridgeActivity {
         browserOverlay.setBackgroundColor(Color.parseColor("#110f10"));
         browserOverlay.setVisibility(View.GONE);
 
-        Button closeBtn = new Button(this);
-        closeBtn.setText("DONE LOGIN — RETURN TO ENGINE");
-        closeBtn.setBackgroundColor(Color.parseColor("#d4af37"));
-        closeBtn.setTextColor(Color.parseColor("#110f10"));
-        closeBtn.setOnClickListener(v -> hideBrowserOverlay());
+        topActionBtn = new Button(this);
+        topActionBtn.setText("DONE LOGIN — RETURN TO ENGINE");
+        topActionBtn.setBackgroundColor(Color.parseColor("#d4af37"));
+        topActionBtn.setTextColor(Color.parseColor("#110f10"));
+        topActionBtn.setOnClickListener(v -> {
+            if (isRunning) {
+                isRunning = false;
+                waitingForIg = false;
+                notifyStopped();
+                sendLog("Engine stopped by user.");
+            }
+            hideBrowserOverlay();
+        });
 
         browserContainer = new FrameLayout(this);
-        browserOverlay.addView(closeBtn, new LinearLayout.LayoutParams(
+        browserOverlay.addView(topActionBtn, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         ));
@@ -113,6 +121,25 @@ public class MainActivity extends BridgeActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
+    private void showPrView() {
+        browserOverlay.setVisibility(View.VISIBLE);
+        igWebView.setVisibility(View.GONE);
+        prWebView.setVisibility(View.VISIBLE);
+    }
+
+    private void showIgView() {
+        browserOverlay.setVisibility(View.VISIBLE);
+        prWebView.setVisibility(View.GONE);
+        igWebView.setVisibility(View.VISIBLE);
+    }
+
+    private void hideBrowserOverlay() {
+        CookieManager.getInstance().flush();
+        browserOverlay.setVisibility(View.GONE);
+        topActionBtn.setText("DONE LOGIN — RETURN TO ENGINE");
+        topActionBtn.setBackgroundColor(Color.parseColor("#d4af37"));
+    }
+
     private void configureMobileWebView(WebView wv) {
         WebSettings settings = wv.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -122,23 +149,26 @@ public class MainActivity extends BridgeActivity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
     }
 
-    private void hideBrowserOverlay() {
-        CookieManager.getInstance().flush();
-        browserOverlay.setVisibility(View.GONE);
-        sendLog("Browser session saved.");
-    }
-
     private void sendLog(String msg) {
         String safe = msg.replace("'", "\\'").replace("\n", " ");
         handler.post(() -> bridge.getWebView().evaluateJavascript("window.onNativeLog('" + safe + "')", null));
     }
 
     private void updateCounter(int count) {
-        handler.post(() -> bridge.getWebView().evaluateJavascript("window.onNativeTaskDone(" + count + ")", null));
+        handler.post(() -> {
+            bridge.getWebView().evaluateJavascript("window.onNativeTaskDone(" + count + ")", null);
+            if (isRunning) {
+                String lim = targetTasks == 0 ? "INF" : String.valueOf(targetTasks);
+                topActionBtn.setText("RUNNING (" + count + " / " + lim + ") — TAP TO STOP");
+            }
+        });
     }
 
     private void notifyStopped() {
-        handler.post(() -> bridge.getWebView().evaluateJavascript("window.onNativeStopped()", null));
+        handler.post(() -> {
+            bridge.getWebView().evaluateJavascript("window.onNativeStopped()", null);
+            hideBrowserOverlay();
+        });
     }
 
     private void fetchRemoteEngineAndStart() {
@@ -162,6 +192,10 @@ public class MainActivity extends BridgeActivity {
             }
 
             handler.post(() -> {
+                String lim = targetTasks == 0 ? "INF" : String.valueOf(targetTasks);
+                topActionBtn.setText("RUNNING (0 / " + lim + ") — TAP TO STOP");
+                topActionBtn.setBackgroundColor(Color.parseColor("#b62324"));
+                showPrView();
                 prWebView.loadUrl("https://pr.social/tasks");
                 handler.postDelayed(MainActivity.this::runPrLoop, 4000);
             });
@@ -198,7 +232,7 @@ public class MainActivity extends BridgeActivity {
         if (!isRunning) return;
 
         if (targetTasks > 0 && completedTasks >= targetTasks) {
-            sendLog("Target limit (" + targetTasks + ") reached. Stopping.");
+            sendLog("Target limit (" + targetTasks + ") reached. Completed!");
             isRunning = false;
             notifyStopped();
             return;
@@ -221,38 +255,36 @@ public class MainActivity extends BridgeActivity {
                 notifyStopped();
                 return;
             } else if (res.equals("REDIRECT_TASKS")) {
-                sendLog("Navigating to live Tasks feed...");
                 stuckCounter = 0;
-                handler.postDelayed(this::runPrLoop, 3000);
+                handler.postDelayed(this::runPrLoop, 2500);
             } else if (res.equals("NO_TASKS")) {
                 sendLog("Standby: No active Instagram tasks right now...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 3500);
-            } else if (res.equals("RETRY") || res.equals("SKIPPED_FULL")) {
-                sendLog("Task full/unavailable. Skipping...");
+            } else if (res.equals("COUNTDOWN_WAIT")) {
+                stuckCounter = 0;
+                handler.postDelayed(this::runPrLoop, 1500);
+            } else if (res.equals("RETRY") || res.equals("SKIPPED_FULL") || res.equals("CONTINUED_TASK")) {
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 2000);
             } else if (res.equals("OPENED_MODAL")) {
                 sendLog("Task modal opened. Clicking Start...");
                 stuckCounter = 0;
-                handler.postDelayed(this::runPrLoop, 1800);
+                handler.postDelayed(this::runPrLoop, 1500);
             } else if (res.equals("CLICKED_START")) {
-                sendLog("Started Task #" + (completedTasks + 1) + ". Fetching target URL...");
+                sendLog("Started Task #" + (completedTasks + 1) + ". Opening Instagram...");
                 stuckCounter = 0;
-                handler.postDelayed(this::runPrLoop, 2000);
+                handler.postDelayed(this::runPrLoop, 1800);
             } else if (res.startsWith("OPEN_IG|")) {
                 String igUrl = res.split("\\|", 2)[1];
                 stuckCounter = 0;
                 waitingForIg = true;
-                sendLog("Opening Instagram target...");
+                showIgView();
                 igWebView.loadUrl(igUrl);
                 handler.postDelayed(this::runPrLoop, 2500);
             } else {
                 stuckCounter++;
-                if (stuckCounter == 2 || stuckCounter == 5) {
-                    sendLog("Scanning tasks (" + res + ")...");
-                }
-                if (stuckCounter >= 7) {
+                if (stuckCounter >= 8) {
                     sendLog("Refreshing PR.SOCIAL tasks...");
                     prWebView.loadUrl("https://pr.social/tasks");
                     stuckCounter = 0;
@@ -292,35 +324,36 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void verifyOnPrSocial(boolean actionSuccess) {
-        String checkJs = cachedRemoteScript + "\n(window.PR_REMOTE_ENGINE ? window.PR_REMOTE_ENGINE.runVerifyStep() : 'NO_CHECK');";
-
-        prWebView.evaluateJavascript(checkJs, res -> {
-            if (actionSuccess) {
-                completedTasks++;
-                updateCounter(completedTasks);
-                sendLog("Task #" + completedTasks + " verified and completed.");
-            }
-            handler.postDelayed(() -> {
-                String nextJs = cachedRemoteScript + "\nif(window.PR_REMOTE_ENGINE) window.PR_REMOTE_ENGINE.runNextStep();";
-                prWebView.evaluateJavascript(nextJs, null);
-                waitingForIg = false;
-                runPrLoop();
-            }, 2500);
-        });
+        showPrView();
+        handler.postDelayed(() -> {
+            String checkJs = cachedRemoteScript + "\n(window.PR_REMOTE_ENGINE ? window.PR_REMOTE_ENGINE.runVerifyStep() : 'NO_CHECK');";
+            prWebView.evaluateJavascript(checkJs, res -> {
+                if (actionSuccess) {
+                    completedTasks++;
+                    updateCounter(completedTasks);
+                    sendLog("Task #" + completedTasks + " verified and completed.");
+                }
+                handler.postDelayed(() -> {
+                    String nextJs = cachedRemoteScript + "\nif(window.PR_REMOTE_ENGINE) window.PR_REMOTE_ENGINE.runNextStep();";
+                    prWebView.evaluateJavascript(nextJs, null);
+                    waitingForIg = false;
+                    runPrLoop();
+                }, 2500);
+            });
+        }, 1200);
     }
 
     public class EngineBridge {
         @JavascriptInterface
         public void showBrowser(String site) {
             handler.post(() -> {
-                browserOverlay.setVisibility(View.VISIBLE);
+                topActionBtn.setText("DONE LOGIN — RETURN TO ENGINE");
+                topActionBtn.setBackgroundColor(Color.parseColor("#d4af37"));
                 if ("ig".equals(site)) {
-                    prWebView.setVisibility(View.GONE);
-                    igWebView.setVisibility(View.VISIBLE);
+                    showIgView();
                     igWebView.loadUrl("https://www.instagram.com/accounts/login/");
                 } else {
-                    igWebView.setVisibility(View.GONE);
-                    prWebView.setVisibility(View.VISIBLE);
+                    showPrView();
                     prWebView.loadUrl("https://pr.social/tasks");
                 }
             });
@@ -351,6 +384,7 @@ public class MainActivity extends BridgeActivity {
             handler.post(() -> {
                 isRunning = false;
                 waitingForIg = false;
+                hideBrowserOverlay();
                 sendLog("Engine stopped by user.");
             });
         }
