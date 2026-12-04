@@ -4,7 +4,6 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.Gravity;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
@@ -68,7 +67,6 @@ public class MainActivity extends BridgeActivity {
             }
         });
 
-        // Hidden container by default
         browserOverlay = new LinearLayout(this);
         browserOverlay.setOrientation(LinearLayout.VERTICAL);
         browserOverlay.setBackgroundColor(Color.parseColor("#110f10"));
@@ -178,19 +176,29 @@ public class MainActivity extends BridgeActivity {
                 "  if (retry) { retry.click(); return 'RETRY'; }" +
                 "  let nextTask = btns.find(b => b.innerText && b.innerText.includes('Next task'));" +
                 "  if (bodyText.includes('All places are taken') && nextTask) { nextTask.click(); return 'SKIPPED_FULL'; }" +
-                "  let igLink = Array.from(document.querySelectorAll('a, span, div')).find(el => el.innerText && el.innerText.includes('www.instagr'));" +
+                // ১. ইনস্টাগ্রাম লিংক বা 'Open the profile' বাটন চেক
+                "  let igLink = Array.from(document.querySelectorAll('a, span, div')).find(el => {" +
+                "    let h = el.href || '';" +
+                "    let t = el.innerText || '';" +
+                "    return h.includes('instagram.com') || t.includes('www.instagr') || t.includes('instagram.com/');" +
+                "  });" +
                 "  if (igLink) {" +
                 "    let href = igLink.href || (igLink.closest('a') ? igLink.closest('a').href : '');" +
                 "    if (!href) {" +
                 "      let m = igLink.innerText.match(/https?:\\/\\/[^\\s]+/);" +
                 "      if (m) href = m[0];" +
                 "    }" +
-                "    if (href) return 'OPEN_IG|' + href;" +
+                "    if (href && href.includes('instagr')) return 'OPEN_IG|' + href;" +
                 "  }" +
-                "  let startBtn = btns.find(b => b.innerText && b.innerText.trim() === 'Start');" +
+                // ২. পপআপ শীটের 'Start - $0.002' বা 'Start' বাটনে ক্লিক
+                "  let startBtn = btns.find(b => b.innerText && b.innerText.trim().startsWith('Start') && b.offsetParent !== null);" +
                 "  if (startBtn) { startBtn.click(); return 'CLICKED_START'; }" +
-                "  let igTab = btns.find(b => b.innerText && b.innerText.trim() === 'Instagram');" +
-                "  if (igTab && !bodyText.includes('Follow on Instagram') && !bodyText.includes('Like on Instagram')) { igTab.click(); return 'CLICKED_TAB'; }" +
+                // ৩. টাস্ক লিস্টের 'Follow on Instagram' বা 'Like on Instagram' কার্ডে ক্লিক করে শীট ওপেন করা
+                "  let taskCards = Array.from(document.querySelectorAll('div, a, li')).filter(el => {" +
+                "    let t = el.innerText ? el.innerText.trim() : '';" +
+                "    return (t.startsWith('Follow on Instagram') || t.startsWith('Like on Instagram')) && el.children.length > 0 && el.offsetHeight > 40 && el.offsetHeight < 140;" +
+                "  });" +
+                "  if (taskCards.length > 0) { taskCards[0].click(); return 'OPENED_TASK_SHEET'; }" +
                 "  return 'SCANNING';" +
                 "})();";
 
@@ -199,7 +207,7 @@ public class MainActivity extends BridgeActivity {
             String res = value != null ? value.replace("\"", "") : "SCANNING";
 
             if (res.equals("LOGIN_REQUIRED")) {
-                sendLog("ERROR: PR.SOCIAL not logged in! Tap 'Open PR.SOCIAL Login' to sign in.");
+                sendLog("ERROR: PR.SOCIAL not logged in! Tap 'Open PR.SOCIAL Login'.");
                 isRunning = false;
                 notifyStopped();
                 return;
@@ -211,12 +219,12 @@ public class MainActivity extends BridgeActivity {
                 sendLog("Task full/unavailable. Skipping...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 2000);
-            } else if (res.equals("CLICKED_TAB")) {
-                sendLog("Selected Instagram task category...");
+            } else if (res.equals("OPENED_TASK_SHEET")) {
+                sendLog("Selected task card. Opening action sheet...");
                 stuckCounter = 0;
-                handler.postDelayed(this::runPrLoop, 2000);
+                handler.postDelayed(this::runPrLoop, 1500);
             } else if (res.equals("CLICKED_START")) {
-                sendLog("Starting Task #" + (completedTasks + 1) + "...");
+                sendLog("Clicked Start for Task #" + (completedTasks + 1) + "...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 2000);
             } else if (res.startsWith("OPEN_IG|")) {
@@ -273,7 +281,7 @@ public class MainActivity extends BridgeActivity {
         igWebView.evaluateJavascript(js, value -> {
             String status = value != null ? value.replace("\"", "") : "UNKNOWN";
             if (status.equals("LOGIN_REQUIRED")) {
-                sendLog("ERROR: Instagram not logged in! Tap 'Open Instagram Login' to sign in.");
+                sendLog("ERROR: Instagram not logged in! Tap 'Open Instagram Login'.");
                 isRunning = false;
                 waitingForIg = false;
                 notifyStopped();
@@ -293,8 +301,8 @@ public class MainActivity extends BridgeActivity {
 
     private void verifyOnPrSocial(boolean actionSuccess) {
         String checkJs = "(function() {" +
-                "  let btns = Array.from(document.querySelectorAll('button, a'));" +
-                "  let chk = btns.find(b => b.innerText && (b.innerText.includes('Check my') || b.innerText.includes('Confirm')));" +
+                "  let btns = Array.from(document.querySelectorAll('button, a, div[role=\"button\"]'));" +
+                "  let chk = btns.find(b => b.innerText && (b.innerText.includes('Check my') || b.innerText.includes('Confirm your follow') || b.innerText.includes('Confirm')));" +
                 "  if (chk) { chk.click(); return 'CHECKED'; }" +
                 "  return 'NO_CHECK';" +
                 "})();";
@@ -306,7 +314,7 @@ public class MainActivity extends BridgeActivity {
                 sendLog("Task #" + completedTasks + " verified and completed.");
             }
             handler.postDelayed(() -> {
-                prWebView.evaluateJavascript("(function(){ let n = Array.from(document.querySelectorAll('button, a')).find(b => b.innerText && b.innerText.trim() === 'Next'); if(n) n.click(); })();", null);
+                prWebView.evaluateJavascript("(function(){ let n = Array.from(document.querySelectorAll('button, a')).find(b => b.innerText && b.innerText.trim().startsWith('Next')); if(n) n.click(); })();", null);
                 waitingForIg = false;
                 runPrLoop();
             }, 2500);
