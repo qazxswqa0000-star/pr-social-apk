@@ -26,6 +26,7 @@ jobs:
         run: |
           npm install
           npx cap add android
+          cp native/MainActivity.java android/app/src/main/java/com/prsocial/automation/MainActivity.java
           npx cap sync android
 
       - name: Build Debug APK
