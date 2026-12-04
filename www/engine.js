@@ -1,10 +1,9 @@
-// Remote Automation Engine - Auto-loaded by Android App (No APK rebuild needed)
+// Remote Automation Engine v2 - Matches exact mobile workflow from video_2
 window.PR_REMOTE_ENGINE = {
   runPrStep: function () {
     let url = window.location.href;
     if (url.includes('/login') || document.querySelector('input[type="password"]')) return 'LOGIN_REQUIRED';
 
-    // শুধুমাত্র ?open= ছাড়া সাধারণ /my-tasks পেজে থাকলে /tasks-এ যাবে
     if (url.includes('/my-tasks') && !url.includes('open=')) {
       window.location.href = 'https://pr.social/tasks';
       return 'REDIRECT_TASKS';
@@ -15,6 +14,7 @@ window.PR_REMOTE_ENGINE = {
 
     let allClickables = Array.from(document.querySelectorAll('button, a, div[role="button"], span[role="button"]'));
 
+    // ১. নেটওয়ার্ক এরর বা ফুল টাস্ক স্কিপ
     let retry = allClickables.find(b => b.innerText && b.innerText.includes('Try again'));
     if (retry) {
       retry.click();
@@ -27,7 +27,16 @@ window.PR_REMOTE_ENGINE = {
       return 'SKIPPED_FULL';
     }
 
-    // ১. মোডালের ভেতরে Instagram লিংক পাওয়া গেলে সরাসরি ওপেন করা
+    // ২. যদি আগের কোনো টাস্ক 'Task in progress' হয়ে থাকে, তবে Continue চাপবে
+    if (bodyText.includes('Task in progress') && !bodyText.includes('Open the profile') && !bodyText.includes('Open the post')) {
+      let contBtn = allClickables.find(b => b.innerText && b.innerText.trim() === 'Continue');
+      if (contBtn) {
+        contBtn.click();
+        return 'CONTINUED_TASK';
+      }
+    }
+
+    // ৩. যদি মোডালে 'Check my follow' বা 'Check my like' বাটন দৃশ্যমান থাকে (এবং আগে Instagram কাজ না হয়ে থাকে)
     let igAnchor = Array.from(document.querySelectorAll('a')).find(a => a.href && a.href.includes('instagram.com/'));
     if (igAnchor) return 'OPEN_IG|' + igAnchor.href;
 
@@ -39,7 +48,12 @@ window.PR_REMOTE_ENGINE = {
       if (m) return 'OPEN_IG|' + m[0];
     }
 
-    // ২. পপআপ মোডালের কমলা 'Start - $0.0021' বা 'Start' বাটনে ক্লিক (Hidden WebView compatible)
+    // ৪. কাউন্টডাউন চললে ('Start in 4 s') অপেক্ষা করবে
+    if (/Start in \d+\s*s/i.test(bodyText)) {
+      return 'COUNTDOWN_WAIT';
+    }
+
+    // ৫. পপআপ মোডালের কমলা 'Start - $0.0021' বাটনে ক্লিক
     let startBtn = allClickables.find(b => {
       let txt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
       return (txt === 'Start' || txt.startsWith('Start -') || txt.startsWith('Start $')) && !b.disabled;
@@ -49,12 +63,12 @@ window.PR_REMOTE_ENGINE = {
       return 'CLICKED_START';
     }
 
-    // ৩. যদি পপআপ মোডাল ইতিমধ্যে খোলা থাকে (?open= সহ)
-    if (url.includes('open=') || bodyText.includes('Open the profile') || bodyText.includes('Open the post') || bodyText.includes('Confirm your')) {
+    // ৬. যদি মোডাল ইতিমধ্যে খোলা থাকে
+    if (bodyText.includes('Open the profile') || bodyText.includes('Open the post') || bodyText.includes('Confirm your')) {
       return 'MODAL_OPEN_WAITING';
     }
 
-    // ৪. টাস্ক লিস্টের নতুন কার্ডে ক্লিক করে মোডাল ওপেন করা (rect.height ছাড়াই)
+    // ৭. টাস্ক লিস্টের নতুন কার্ডে ক্লিক করে মোডাল ওপেন করা
     let cards = Array.from(document.querySelectorAll('div, li, a')).filter(el => {
       let t = (el.innerText || el.textContent || '').trim();
       return (
@@ -65,7 +79,6 @@ window.PR_REMOTE_ENGINE = {
       );
     });
     if (cards.length > 0) {
-      // সবচেয়ে ভেতরের ক্লিকযোগ্য কার্ডটি নেওয়া
       let targetCard = cards[cards.length - 1];
       targetCard.click();
       return 'OPENED_MODAL';
@@ -129,6 +142,7 @@ window.PR_REMOTE_ENGINE = {
   },
 
   runNextStep: function () {
+    // Check my follow চাপার পর PR.SOCIAL নিজে থেকেই পরের টাস্ক মোডাল খোলে
     let n = Array.from(document.querySelectorAll('button, a')).find(
       b => b.innerText && b.innerText.trim().startsWith('Next')
     );
