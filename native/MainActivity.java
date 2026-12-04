@@ -1,14 +1,19 @@
 package com.prsocial.automation;
 
+import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -18,6 +23,8 @@ public class MainActivity extends BridgeActivity {
 
     private WebView prWebView;
     private WebView igWebView;
+    private LinearLayout browserOverlay;
+    private FrameLayout browserContainer;
     private Handler handler = new Handler(Looper.getMainLooper());
     private boolean isRunning = false;
     private int completedTasks = 0;
@@ -29,12 +36,11 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
-        setupHiddenWebViews();
+        setupWebViewsAndOverlay();
         this.bridge.getWebView().addJavascriptInterface(new EngineBridge(), "AndroidEngine");
     }
 
-    private void setupHiddenWebViews() {
+    private void setupWebViewsAndOverlay() {
         FrameLayout root = findViewById(android.R.id.content);
 
         prWebView = new WebView(this);
@@ -43,18 +49,60 @@ public class MainActivity extends BridgeActivity {
         configureWebView(prWebView);
         configureWebView(igWebView);
 
-        FrameLayout.LayoutParams hiddenParams = new FrameLayout.LayoutParams(1, 1);
-        root.addView(prWebView, 0, hiddenParams);
-        root.addView(igWebView, 0, hiddenParams);
+        prWebView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (isRunning) {
+                    sendLog("PR.SOCIAL loaded: " + url);
+                }
+            }
+        });
 
         igWebView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (isRunning && waitingForIg && url.contains("instagram.com")) {
+                    sendLog("Instagram target loaded. Executing...");
                     handler.postDelayed(() -> executeInstagramAction(url), 3000 + random.nextInt(1500));
                 }
             }
         });
+
+        // Hidden container by default
+        browserOverlay = new LinearLayout(this);
+        browserOverlay.setOrientation(LinearLayout.VERTICAL);
+        browserOverlay.setBackgroundColor(Color.parseColor("#110f10"));
+        browserOverlay.setVisibility(View.GONE);
+
+        Button closeBtn = new Button(this);
+        closeBtn.setText("DONE LOGIN — RETURN TO ENGINE");
+        closeBtn.setBackgroundColor(Color.parseColor("#d4af37"));
+        closeBtn.setTextColor(Color.parseColor("#110f10"));
+        closeBtn.setOnClickListener(v -> hideBrowserOverlay());
+
+        browserContainer = new FrameLayout(this);
+        browserOverlay.addView(closeBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+        browserOverlay.addView(browserContainer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+        ));
+
+        browserContainer.addView(prWebView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        browserContainer.addView(igWebView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        root.addView(browserOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void hideBrowserOverlay() {
+        CookieManager.getInstance().flush();
+        browserOverlay.setVisibility(View.GONE);
+        sendLog("Browser session saved.");
     }
 
     private void configureWebView(WebView wv) {
@@ -101,7 +149,7 @@ public class MainActivity extends BridgeActivity {
             }
             cm.flush();
         } catch (Exception e) {
-            sendLog("Cookie parse warning: " + e.getMessage());
+            sendLog("Cookie warning: " + e.getMessage());
         }
     }
 
@@ -121,6 +169,8 @@ public class MainActivity extends BridgeActivity {
         }
 
         String js = "(function() {" +
+                "  let url = window.location.href;" +
+                "  if (url.includes('/login') || document.querySelector('input[type=\"password\"]')) return 'LOGIN_REQUIRED';" +
                 "  let bodyText = document.body ? document.body.innerText : '';" +
                 "  if (bodyText.includes('No tasks on Instagram right now')) return 'NO_TASKS';" +
                 "  let btns = Array.from(document.querySelectorAll('button, a, div[role=\"button\"]'));" +
@@ -141,23 +191,32 @@ public class MainActivity extends BridgeActivity {
                 "  if (startBtn) { startBtn.click(); return 'CLICKED_START'; }" +
                 "  let igTab = btns.find(b => b.innerText && b.innerText.trim() === 'Instagram');" +
                 "  if (igTab && !bodyText.includes('Follow on Instagram') && !bodyText.includes('Like on Instagram')) { igTab.click(); return 'CLICKED_TAB'; }" +
-                "  return 'IDLE';" +
+                "  return 'SCANNING';" +
                 "})();";
 
         prWebView.evaluateJavascript(js, value -> {
             if (!isRunning) return;
-            String res = value != null ? value.replace("\"", "") : "IDLE";
+            String res = value != null ? value.replace("\"", "") : "SCANNING";
 
-            if (res.equals("NO_TASKS")) {
-                sendLog("Standby: No active Instagram tasks. Waiting...");
+            if (res.equals("LOGIN_REQUIRED")) {
+                sendLog("ERROR: PR.SOCIAL not logged in! Tap 'Open PR.SOCIAL Login' to sign in.");
+                isRunning = false;
+                notifyStopped();
+                return;
+            } else if (res.equals("NO_TASKS")) {
+                sendLog("Standby: No active Instagram tasks right now...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 3500);
             } else if (res.equals("RETRY") || res.equals("SKIPPED_FULL")) {
-                sendLog("Task unavailable or full. Skipping to next...");
+                sendLog("Task full/unavailable. Skipping...");
+                stuckCounter = 0;
+                handler.postDelayed(this::runPrLoop, 2000);
+            } else if (res.equals("CLICKED_TAB")) {
+                sendLog("Selected Instagram task category...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 2000);
             } else if (res.equals("CLICKED_START")) {
-                sendLog("Initiating Task #" + (completedTasks + 1) + "...");
+                sendLog("Starting Task #" + (completedTasks + 1) + "...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 2000);
             } else if (res.startsWith("OPEN_IG|")) {
@@ -169,8 +228,11 @@ public class MainActivity extends BridgeActivity {
                 handler.postDelayed(this::runPrLoop, 2500);
             } else {
                 stuckCounter++;
+                if (stuckCounter == 1 || stuckCounter == 4) {
+                    sendLog("Scanning PR.SOCIAL task list...");
+                }
                 if (stuckCounter >= 7) {
-                    sendLog("Refreshing PR.SOCIAL workspace...");
+                    sendLog("Refreshing PR.SOCIAL feed...");
                     prWebView.reload();
                     stuckCounter = 0;
                     handler.postDelayed(this::runPrLoop, 3500);
@@ -211,7 +273,7 @@ public class MainActivity extends BridgeActivity {
         igWebView.evaluateJavascript(js, value -> {
             String status = value != null ? value.replace("\"", "") : "UNKNOWN";
             if (status.equals("LOGIN_REQUIRED")) {
-                sendLog("ERROR: Instagram session expired. Update cookies.");
+                sendLog("ERROR: Instagram not logged in! Tap 'Open Instagram Login' to sign in.");
                 isRunning = false;
                 waitingForIg = false;
                 notifyStopped();
@@ -223,7 +285,7 @@ public class MainActivity extends BridgeActivity {
             }
 
             boolean success = status.equals("LIKED") || status.equals("FOLLOWED") || status.equals("ALREADY_LIKED") || status.equals("ALREADY_FOLLOWING");
-            sendLog("Instagram result: " + status);
+            sendLog("Instagram action: " + status);
 
             handler.postDelayed(() -> verifyOnPrSocial(success), 2500);
         });
@@ -253,6 +315,22 @@ public class MainActivity extends BridgeActivity {
 
     public class EngineBridge {
         @JavascriptInterface
+        public void showBrowser(String site) {
+            handler.post(() -> {
+                browserOverlay.setVisibility(View.VISIBLE);
+                if ("ig".equals(site)) {
+                    prWebView.setVisibility(View.GONE);
+                    igWebView.setVisibility(View.VISIBLE);
+                    igWebView.loadUrl("https://www.instagram.com/accounts/login/");
+                } else {
+                    igWebView.setVisibility(View.GONE);
+                    prWebView.setVisibility(View.VISIBLE);
+                    prWebView.loadUrl("https://pr.social/login");
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void startAutomation(String prCookies, String igCookies, int target) {
             handler.post(() -> {
                 targetTasks = target;
@@ -261,13 +339,15 @@ public class MainActivity extends BridgeActivity {
                 waitingForIg = false;
                 isRunning = true;
 
-                sendLog("Injecting session cookies into mobile WebView...");
-                applyCookies(prCookies, "https://pr.social", ".pr.social");
-                applyCookies(igCookies, "https://www.instagram.com", ".instagram.com");
+                if (!prCookies.isEmpty() || !igCookies.isEmpty()) {
+                    sendLog("Applying session cookies...");
+                    applyCookies(prCookies, "https://pr.social", ".pr.social");
+                    applyCookies(igCookies, "https://www.instagram.com", ".instagram.com");
+                }
 
                 sendLog("Loading PR.SOCIAL task feed...");
                 prWebView.loadUrl("https://pr.social/tasks");
-                handler.postDelayed(MainActivity.this::runPrLoop, 4500);
+                handler.postDelayed(MainActivity.this::runPrLoop, 4000);
             });
         }
 
