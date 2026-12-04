@@ -6,19 +6,19 @@
   <title>PR.SOCIAL Automation</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { background: #110f10; color: #e2e8f0; padding: 16px; }
-    .card { background: #181618; border: 1px solid #2b2729; border-radius: 12px; padding: 18px; margin-bottom: 14px; }
+    body { background: #110f10; color: #e2e8f0; padding: 14px; }
+    .card { background: #181618; border: 1px solid #2b2729; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
     .gold { color: #d4af37; }
     .muted { color: #8b949e; font-size: 12px; }
-    h1 { font-size: 18px; letter-spacing: 0.5px; margin-bottom: 4px; }
-    label { display: block; font-size: 11px; font-weight: 700; color: #8b949e; margin: 12px 0 6px; text-transform: uppercase; }
+    h1 { font-size: 17px; letter-spacing: 0.5px; margin-bottom: 3px; }
+    label { display: block; font-size: 11px; font-weight: 700; color: #8b949e; margin: 10px 0 5px; text-transform: uppercase; }
     input, textarea {
       width: 100%; background: #221f21; border: 1px solid #332e31; border-radius: 8px;
-      color: #f8fafc; padding: 11px; font-family: monospace; font-size: 13px; outline: none;
+      color: #f8fafc; padding: 10px; font-family: monospace; font-size: 12px; outline: none;
     }
     .row { display: flex; gap: 8px; }
     button {
-      border: none; border-radius: 8px; padding: 12px 16px; font-weight: 700; font-size: 13px;
+      border: none; border-radius: 8px; padding: 11px 14px; font-weight: 700; font-size: 13px;
       cursor: pointer; width: 100%; transition: 0.15s;
     }
     .btn-gold { background: #d4af37; color: #110f10; }
@@ -31,7 +31,7 @@
     }
     .console {
       background: #0a090a; border: 1px solid #262325; border-radius: 8px; padding: 10px;
-      height: 180px; overflow-y: auto; font-family: monospace; font-size: 11px; color: #98c379;
+      height: 190px; overflow-y: auto; font-family: monospace; font-size: 11px; color: #98c379; line-height: 1.45;
     }
     .hidden { display: none; }
     .error-msg { color: #f85149; font-size: 12px; margin-top: 8px; }
@@ -71,13 +71,13 @@
       <label>Target Tasks (0 = Unlimited)</label>
       <input type="number" id="targetInput" value="50" />
 
-      <label>PR.SOCIAL Session Cookie (Optional)</label>
-      <textarea id="prCookieInput" rows="2" placeholder="Paste PR.SOCIAL JSON or session cookie..."></textarea>
+      <label>PR.SOCIAL Session Cookie (JSON or Session)</label>
+      <textarea id="prCookieInput" rows="2" placeholder="Paste PR.SOCIAL JSON cookies..."></textarea>
 
       <label>Instagram Session ID / JSON (Required)</label>
-      <textarea id="igCookieInput" rows="2" placeholder="Paste Instagram sessionid or JSON..."></textarea>
+      <textarea id="igCookieInput" rows="2" placeholder="Paste Instagram sessionid or JSON cookies..."></textarea>
 
-      <div class="row" style="margin-top: 14px;">
+      <div class="row" style="margin-top: 12px;">
         <button class="btn-green" id="startBtn" onclick="startEngine()">START ENGINE</button>
         <button class="btn-red" id="stopBtn" onclick="stopEngine()" disabled>STOP</button>
       </div>
@@ -94,8 +94,8 @@
 
   <script>
     const MASTER_SECRET = "YEAXMI_PR_BOT_2026_SUPER_SECRET_KEY_#9988";
-    let running = false;
     let doneCount = 0;
+    let targetTasks = 50;
 
     async function sha256Hex(str) {
       const buf = new TextEncoder().encode(str);
@@ -125,7 +125,7 @@
         if (sig !== expectedSig) return { valid: false, msg: "Key does not match this Device ID." };
 
         const now = Math.floor(Date.now() / 1000);
-        if (now > expTs) return { valid: false, msg: "Subscription expired. Please renew via bot." };
+        if (now > expTs) return { valid: false, msg: "Subscription expired. Please renew." };
 
         const daysLeft = Math.max(1, ((expTs - now) / 86400).toFixed(1));
         return { valid: true, daysLeft };
@@ -134,17 +134,28 @@
       }
     }
 
-    function addLog(msg) {
+    window.onNativeLog = function(msg) {
       const box = document.getElementById("logBox");
       const time = new Date().toTimeString().split(" ")[0];
       box.innerHTML += `[${time}] ${msg}<br/>`;
       box.scrollTop = box.scrollHeight;
-    }
+    };
+
+    window.onNativeTaskDone = function(count) {
+      doneCount = count;
+      const limitStr = targetTasks === 0 ? "INF" : targetTasks;
+      document.getElementById("counterText").innerText = `DONE: ${doneCount} / ${limitStr}`;
+    };
+
+    window.onNativeStopped = function() {
+      document.getElementById("startBtn").disabled = false;
+      document.getElementById("stopBtn").disabled = true;
+    };
 
     function copyDeviceId() {
       const el = document.getElementById("deviceIdInput");
       navigator.clipboard.writeText(el.value);
-      alert("Device ID copied! Send it to the Telegram bot to get your key.");
+      alert("Device ID copied!");
     }
 
     async function activateLicense() {
@@ -165,32 +176,37 @@
       document.getElementById("daysBadge").innerText = `LICENSE ACTIVE  |  ${daysLeft} DAYS LEFT`;
       document.getElementById("igCookieInput").value = localStorage.getItem("pr_ig_cookie") || "";
       document.getElementById("prCookieInput").value = localStorage.getItem("pr_pr_cookie") || "";
-      addLog("Mobile engine initialized. Ready to start.");
+      window.onNativeLog("Mobile engine initialized. Ready to start.");
     }
 
     function startEngine() {
       const igCookie = document.getElementById("igCookieInput").value.trim();
+      const prCookie = document.getElementById("prCookieInput").value.trim();
       if (!igCookie) {
         alert("Please paste your Instagram session cookie first.");
         return;
       }
       localStorage.setItem("pr_ig_cookie", igCookie);
-      localStorage.setItem("pr_pr_cookie", document.getElementById("prCookieInput").value.trim());
+      localStorage.setItem("pr_pr_cookie", prCookie);
 
-      running = true;
       doneCount = 0;
-      const target = parseInt(document.getElementById("targetInput").value) || 0;
+      targetTasks = parseInt(document.getElementById("targetInput").value) || 0;
       document.getElementById("startBtn").disabled = true;
       document.getElementById("stopBtn").disabled = false;
-      document.getElementById("counterText").innerText = `DONE: 0 / ${target === 0 ? "INF" : target}`;
-      addLog("Starting mobile WebView task runner...");
+      document.getElementById("counterText").innerText = `DONE: 0 / ${targetTasks === 0 ? "INF" : targetTasks}`;
+
+      if (window.AndroidEngine) {
+        window.AndroidEngine.startAutomation(prCookie, igCookie, targetTasks);
+      } else {
+        window.onNativeLog("ERROR: Native Android Bridge not attached.");
+      }
     }
 
     function stopEngine() {
-      running = false;
-      document.getElementById("startBtn").disabled = false;
-      document.getElementById("stopBtn").disabled = true;
-      addLog("Engine stopped safely.");
+      if (window.AndroidEngine) {
+        window.AndroidEngine.stopAutomation();
+      }
+      window.onNativeStopped();
     }
 
     (async function init() {
