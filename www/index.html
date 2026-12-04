@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PR.SOCIAL Automation</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #110f10; color: #e2e8f0; padding: 16px; }
+    .card { background: #181618; border: 1px solid #2b2729; border-radius: 12px; padding: 18px; margin-bottom: 14px; }
+    .gold { color: #d4af37; }
+    .muted { color: #8b949e; font-size: 12px; }
+    h1 { font-size: 18px; letter-spacing: 0.5px; margin-bottom: 4px; }
+    label { display: block; font-size: 11px; font-weight: 700; color: #8b949e; margin: 12px 0 6px; text-transform: uppercase; }
+    input, textarea {
+      width: 100%; background: #221f21; border: 1px solid #332e31; border-radius: 8px;
+      color: #f8fafc; padding: 11px; font-family: monospace; font-size: 13px; outline: none;
+    }
+    .row { display: flex; gap: 8px; }
+    button {
+      border: none; border-radius: 8px; padding: 12px 16px; font-weight: 700; font-size: 13px;
+      cursor: pointer; width: 100%; transition: 0.15s;
+    }
+    .btn-gold { background: #d4af37; color: #110f10; }
+    .btn-dark { background: #262325; color: #e2e8f0; width: auto; white-space: nowrap; }
+    .btn-green { background: #238636; color: #fff; }
+    .btn-red { background: #b62324; color: #fff; }
+    .badge {
+      display: inline-block; background: #221f21; color: #d4af37; border: 1px solid #3a321d;
+      padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; margin-top: 8px;
+    }
+    .console {
+      background: #0a090a; border: 1px solid #262325; border-radius: 8px; padding: 10px;
+      height: 180px; overflow-y: auto; font-family: monospace; font-size: 11px; color: #98c379;
+    }
+    .hidden { display: none; }
+    .error-msg { color: #f85149; font-size: 12px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+
+  <!-- ACTIVATION SCREEN -->
+  <div id="activationView" class="card">
+    <h1 class="gold">LICENSE ACTIVATION</h1>
+    <p class="muted">Enter your subscription key to unlock mobile automation.</p>
+
+    <label>Hardware Device ID</label>
+    <div class="row">
+      <input type="text" id="deviceIdInput" readonly />
+      <button class="btn-dark" onclick="copyDeviceId()">Copy ID</button>
+    </div>
+
+    <label>License Key</label>
+    <input type="text" id="licenseKeyInput" placeholder="XXXXXXXX-XXXXXXXXXXXXXXXX" />
+    <div id="actError" class="error-msg"></div>
+
+    <div style="margin-top: 16px;">
+      <button class="btn-gold" onclick="activateLicense()">Activate Subscription</button>
+    </div>
+  </div>
+
+  <!-- MAIN WORKSPACE -->
+  <div id="workspaceView" class="hidden">
+    <div class="card">
+      <h1 class="gold">PR.SOCIAL MOBILE ENGINE</h1>
+      <p class="muted">Standalone Android Engagement & Task Runner</p>
+      <div class="badge" id="daysBadge">ACTIVE</div>
+    </div>
+
+    <div class="card">
+      <label>Target Tasks (0 = Unlimited)</label>
+      <input type="number" id="targetInput" value="50" />
+
+      <label>PR.SOCIAL Session Cookie (Optional)</label>
+      <textarea id="prCookieInput" rows="2" placeholder="Paste PR.SOCIAL JSON or session cookie..."></textarea>
+
+      <label>Instagram Session ID / JSON (Required)</label>
+      <textarea id="igCookieInput" rows="2" placeholder="Paste Instagram sessionid or JSON..."></textarea>
+
+      <div class="row" style="margin-top: 14px;">
+        <button class="btn-green" id="startBtn" onclick="startEngine()">START ENGINE</button>
+        <button class="btn-red" id="stopBtn" onclick="stopEngine()" disabled>STOP</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between; align-items: center; margin-bottom: 8px;">
+        <span class="muted" style="font-weight:700;">LIVE EXECUTION LOG</span>
+        <span class="gold" style="font-family:monospace; font-weight:700;" id="counterText">DONE: 0 / 50</span>
+      </div>
+      <div class="console" id="logBox"></div>
+    </div>
+  </div>
+
+  <script>
+    const MASTER_SECRET = "YEAXMI_PR_BOT_2026_SUPER_SECRET_KEY_#9988";
+    let running = false;
+    let doneCount = 0;
+
+    async function sha256Hex(str) {
+      const buf = new TextEncoder().encode(str);
+      const hash = await crypto.subtle.digest("SHA-256", buf);
+      return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+    }
+
+    async function getDeviceId() {
+      let saved = localStorage.getItem("pr_hw_id");
+      if (saved) return saved;
+      const seed = navigator.userAgent + screen.width + "x" + screen.height + navigator.language + Math.random();
+      const digest = (await sha256Hex(seed)).slice(0, 12);
+      const formatted = `${digest.slice(0,4)}-${digest.slice(4,8)}-${digest.slice(8,12)}`;
+      localStorage.setItem("pr_hw_id", formatted);
+      return formatted;
+    }
+
+    async function verifyKey(key, devId) {
+      try {
+        const parts = key.trim().toUpperCase().split("-");
+        if (parts.length !== 2) return { valid: false, msg: "Invalid key format." };
+        const [expHex, sig] = parts;
+        const expTs = parseInt(expHex, 16);
+        if (isNaN(expTs)) return { valid: false, msg: "Corrupted expiry data." };
+
+        const expectedSig = (await sha256Hex(`${devId}|${expTs}|${MASTER_SECRET}`)).slice(0, 16);
+        if (sig !== expectedSig) return { valid: false, msg: "Key does not match this Device ID." };
+
+        const now = Math.floor(Date.now() / 1000);
+        if (now > expTs) return { valid: false, msg: "Subscription expired. Please renew via bot." };
+
+        const daysLeft = Math.max(1, ((expTs - now) / 86400).toFixed(1));
+        return { valid: true, daysLeft };
+      } catch (e) {
+        return { valid: false, msg: "Verification error." };
+      }
+    }
+
+    function addLog(msg) {
+      const box = document.getElementById("logBox");
+      const time = new Date().toTimeString().split(" ")[0];
+      box.innerHTML += `[${time}] ${msg}<br/>`;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function copyDeviceId() {
+      const el = document.getElementById("deviceIdInput");
+      navigator.clipboard.writeText(el.value);
+      alert("Device ID copied! Send it to the Telegram bot to get your key.");
+    }
+
+    async function activateLicense() {
+      const devId = await getDeviceId();
+      const key = document.getElementById("licenseKeyInput").value.trim();
+      const res = await verifyKey(key, devId);
+      if (!res.valid) {
+        document.getElementById("actError").innerText = res.msg;
+        return;
+      }
+      localStorage.setItem("pr_saved_key", key);
+      openWorkspace(res.daysLeft);
+    }
+
+    function openWorkspace(daysLeft) {
+      document.getElementById("activationView").classList.add("hidden");
+      document.getElementById("workspaceView").classList.remove("hidden");
+      document.getElementById("daysBadge").innerText = `LICENSE ACTIVE  |  ${daysLeft} DAYS LEFT`;
+      document.getElementById("igCookieInput").value = localStorage.getItem("pr_ig_cookie") || "";
+      document.getElementById("prCookieInput").value = localStorage.getItem("pr_pr_cookie") || "";
+      addLog("Mobile engine initialized. Ready to start.");
+    }
+
+    function startEngine() {
+      const igCookie = document.getElementById("igCookieInput").value.trim();
+      if (!igCookie) {
+        alert("Please paste your Instagram session cookie first.");
+        return;
+      }
+      localStorage.setItem("pr_ig_cookie", igCookie);
+      localStorage.setItem("pr_pr_cookie", document.getElementById("prCookieInput").value.trim());
+
+      running = true;
+      doneCount = 0;
+      const target = parseInt(document.getElementById("targetInput").value) || 0;
+      document.getElementById("startBtn").disabled = true;
+      document.getElementById("stopBtn").disabled = false;
+      document.getElementById("counterText").innerText = `DONE: 0 / ${target === 0 ? "INF" : target}`;
+      addLog("Starting mobile WebView task runner...");
+    }
+
+    function stopEngine() {
+      running = false;
+      document.getElementById("startBtn").disabled = false;
+      document.getElementById("stopBtn").disabled = true;
+      addLog("Engine stopped safely.");
+    }
+
+    (async function init() {
+      const devId = await getDeviceId();
+      document.getElementById("deviceIdInput").value = devId;
+      const savedKey = localStorage.getItem("pr_saved_key");
+      if (savedKey) {
+        const res = await verifyKey(savedKey, devId);
+        if (res.valid) openWorkspace(res.daysLeft);
+      }
+    })();
+  </script>
+</body>
+</html>
