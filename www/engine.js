@@ -4,7 +4,7 @@ window.PR_REMOTE_ENGINE = {
     let url = window.location.href;
     if (url.includes('/login') || document.querySelector('input[type="password"]')) return 'LOGIN_REQUIRED';
 
-    // শুধুমাত্র যদি ?open= ছাড়া সাধারণ /my-tasks পেজে থাকে, তবেই /tasks-এ যাবে
+    // শুধুমাত্র ?open= ছাড়া সাধারণ /my-tasks পেজে থাকলে /tasks-এ যাবে
     if (url.includes('/my-tasks') && !url.includes('open=')) {
       window.location.href = 'https://pr.social/tasks';
       return 'REDIRECT_TASKS';
@@ -39,11 +39,10 @@ window.PR_REMOTE_ENGINE = {
       if (m) return 'OPEN_IG|' + m[0];
     }
 
-    // ২. পপআপ মোডালের কমলা 'Start - $0.0021' বা 'Start' বাটনে ক্লিক
+    // ২. পপআপ মোডালের কমলা 'Start - $0.0021' বা 'Start' বাটনে ক্লিক (Hidden WebView compatible)
     let startBtn = allClickables.find(b => {
       let txt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
-      let rect = b.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && (txt === 'Start' || txt.startsWith('Start -') || txt.startsWith('Start $'));
+      return (txt === 'Start' || txt.startsWith('Start -') || txt.startsWith('Start $')) && !b.disabled;
     });
     if (startBtn) {
       startBtn.click();
@@ -55,19 +54,20 @@ window.PR_REMOTE_ENGINE = {
       return 'MODAL_OPEN_WAITING';
     }
 
-    // ৪. টাস্ক লিস্টের নতুন কার্ডে ক্লিক করে মোডাল ওপেন করা
+    // ৪. টাস্ক লিস্টের নতুন কার্ডে ক্লিক করে মোডাল ওপেন করা (rect.height ছাড়াই)
     let cards = Array.from(document.querySelectorAll('div, li, a')).filter(el => {
-      let t = (el.innerText || '').trim();
-      let rect = el.getBoundingClientRect();
+      let t = (el.innerText || el.textContent || '').trim();
       return (
         (t.startsWith('Follow on Instagram') || t.startsWith('Like on Instagram')) &&
         !t.includes('On review') &&
-        rect.height > 35 &&
-        rect.height < 130
+        t.length < 180 &&
+        el.children.length > 0
       );
     });
     if (cards.length > 0) {
-      cards[0].click();
+      // সবচেয়ে ভেতরের ক্লিকযোগ্য কার্ডটি নেওয়া
+      let targetCard = cards[cards.length - 1];
+      targetCard.click();
       return 'OPENED_MODAL';
     }
 
