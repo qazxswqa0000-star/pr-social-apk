@@ -1,140 +1,158 @@
-// Remote Automation Engine v3 - Real Touch/Mouse Event Dispatch for React UI
 window.PR_REMOTE_ENGINE = {
-  // React-এর বাটন ও কার্ডে আসল টাচ/ক্লিক ইভেন্ট পাঠানোর ফাংশন
   realClick: function (el) {
     if (!el) return;
     try {
       el.scrollIntoView({ block: 'center', behavior: 'instant' });
     } catch (e) {}
-    const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const opts = {
-      bubbles: true,
-      cancelable: true,
-      view: window,
-      clientX: cx,
-      clientY: cy
-    };
-    el.dispatchEvent(new PointerEvent('pointerdown', opts));
-    el.dispatchEvent(new MouseEvent('mousedown', opts));
-    el.dispatchEvent(new PointerEvent('pointerup', opts));
-    el.dispatchEvent(new MouseEvent('mouseup', opts));
-    el.click();
+
+    var rect = el.getBoundingClientRect();
+    var cx = rect.left + rect.width / 2;
+    var cy = rect.top + rect.height / 2;
+    var target = document.elementFromPoint(cx, cy) || el;
+
+    var events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+    for (var i = 0; i < events.length; i++) {
+      try {
+        target.dispatchEvent(new MouseEvent(events[i], {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          clientX: cx,
+          clientY: cy
+        }));
+      } catch (err) {}
+    }
+    try { el.click(); } catch (err) {}
   },
 
   runPrStep: function () {
-    let url = window.location.href;
-    if (url.includes('/login') || document.querySelector('input[type="password"]')) return 'LOGIN_REQUIRED';
+    var url = window.location.href;
+    if (url.indexOf('/login') !== -1 || document.querySelector('input[type="password"]')) {
+      return 'LOGIN_REQUIRED';
+    }
 
-    if (url.includes('/my-tasks') && !url.includes('open=')) {
+    if (url.indexOf('/my-tasks') !== -1 && url.indexOf('open=') === -1) {
       window.location.href = 'https://pr.social/tasks';
       return 'REDIRECT_TASKS';
     }
 
-    let bodyText = document.body ? document.body.innerText : '';
-    if (bodyText.includes('No tasks on Instagram right now')) return 'NO_TASKS';
-
-    let allClickables = Array.from(document.querySelectorAll('button, a, div[role="button"], span[role="button"]'));
-
-    // ১. নেটওয়ার্ক এরর বা ফুল টাস্ক স্কিপ
-    let retry = allClickables.find(b => b.innerText && b.innerText.includes('Try again'));
-    if (retry) {
-      this.realClick(retry);
-      return 'RETRY';
+    var bodyText = document.body ? document.body.innerText : '';
+    if (bodyText.indexOf('No tasks on Instagram right now') !== -1) {
+      return 'NO_TASKS';
     }
 
-    let nextTask = allClickables.find(b => b.innerText && b.innerText.includes('Next task'));
-    if (bodyText.includes('All places are taken') && nextTask) {
-      this.realClick(nextTask);
-      return 'SKIPPED_FULL';
-    }
+    var allClickables = Array.prototype.slice.call(
+      document.querySelectorAll('button, a, div[role="button"], span[role="button"]')
+    );
 
-    // ২. Task in progress থাকলে Continue চাপবে
-    if (bodyText.includes('Task in progress') && !bodyText.includes('Open the profile') && !bodyText.includes('Open the post')) {
-      let contBtn = allClickables.find(b => b.innerText && b.innerText.trim() === 'Continue');
-      if (contBtn) {
-        this.realClick(contBtn);
-        return 'CONTINUED_TASK';
+    // 1. Retry or skip full task
+    for (var i = 0; i < allClickables.length; i++) {
+      var t = (allClickables[i].innerText || '').trim();
+      if (t.indexOf('Try again') !== -1) {
+        this.realClick(allClickables[i]);
+        return 'RETRY';
+      }
+      if (bodyText.indexOf('All places are taken') !== -1 && t.indexOf('Next task') !== -1) {
+        this.realClick(allClickables[i]);
+        return 'SKIPPED_FULL';
       }
     }
 
-    // ৩. মোডালে Instagram লিংক থাকলে ওপেন করবে
-    let igAnchor = Array.from(document.querySelectorAll('a')).find(a => a.href && a.href.includes('instagram.com/'));
-    if (igAnchor) return 'OPEN_IG|' + igAnchor.href;
-
-    let igTextEl = Array.from(document.querySelectorAll('span, div, p')).find(
-      el => el.innerText && (el.innerText.includes('www.instagr') || el.innerText.includes('instagram.com/'))
-    );
-    if (igTextEl) {
-      let m = igTextEl.innerText.match(/https?:\/\/[^\s]+/);
-      if (m) return 'OPEN_IG|' + m[0];
+    // 2. Resume task in progress
+    if (bodyText.indexOf('Task in progress') !== -1 &&
+        bodyText.indexOf('Open the profile') === -1 &&
+        bodyText.indexOf('Open the post') === -1) {
+      for (var j = 0; j < allClickables.length; j++) {
+        if ((allClickables[j].innerText || '').trim() === 'Continue') {
+          this.realClick(allClickables[j]);
+          return 'CONTINUED_TASK';
+        }
+      }
     }
 
-    // ৪. কাউন্টডাউন ('Start in 4s') চললে অপেক্ষা করবে
+    // 3. Extract Instagram target URL if visible
+    var anchors = document.querySelectorAll('a');
+    for (var a = 0; a < anchors.length; a++) {
+      if (anchors[a].href && anchors[a].href.indexOf('instagram.com/') !== -1) {
+        return 'OPEN_IG|' + anchors[a].href;
+      }
+    }
+
+    var textEls = document.querySelectorAll('span, div, p');
+    for (var k = 0; k < textEls.length; k++) {
+      var txt = textEls[k].innerText || '';
+      if (txt.indexOf('www.instagr') !== -1 || txt.indexOf('instagram.com/') !== -1) {
+        var match = txt.match(/https?:\/\/[^\s]+/);
+        if (match) return 'OPEN_IG|' + match[0];
+      }
+    }
+
+    // 4. Wait during countdown
     if (/Start in \d+\s*s/i.test(bodyText)) {
       return 'COUNTDOWN_WAIT';
     }
 
-    // ৫. মোডালের কমলা 'Start - $0.002' বাটনে আসল ক্লিক
-    let startBtn = allClickables.find(b => {
-      let txt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
-      let rect = b.getBoundingClientRect();
-      return rect.width > 20 && rect.height > 20 && (txt === 'Start' || txt.startsWith('Start -') || txt.startsWith('Start $')) && !b.disabled;
-    });
-    if (startBtn) {
-      this.realClick(startBtn);
-      return 'CLICKED_START';
+    // 5. Click orange Start button inside modal (matches "Start", "Start • $0.0021", "Start - $0.002", etc.)
+    var buttons = document.querySelectorAll('button');
+    for (var b = 0; b < buttons.length; b++) {
+      var btn = buttons[b];
+      var bText = (btn.innerText || btn.textContent || '').replace(/\s+/g, ' ').trim();
+      var rect = btn.getBoundingClientRect();
+      if (rect.width > 60 && rect.height > 20 && !btn.disabled) {
+        if (bText === 'Start' || (bText.indexOf('Start') === 0 && bText.indexOf('$') !== -1)) {
+          this.realClick(btn);
+          return 'CLICKED_START';
+        }
+      }
     }
 
-    // ৬. মোডাল খোলা থাকলে অপেক্ষা করবে
-    if (url.includes('open=') || bodyText.includes('Open the profile') || bodyText.includes('Open the post') || bodyText.includes('Confirm your')) {
+    // 6. Do not click background cards if modal is already open
+    if (url.indexOf('open=') !== -1 ||
+        bodyText.indexOf('REWARD') !== -1 ||
+        bodyText.indexOf('PLACES LEFT') !== -1 ||
+        bodyText.indexOf('Open the profile') !== -1 ||
+        bodyText.indexOf('Open the post') !== -1) {
       return 'MODAL_OPEN_WAITING';
     }
 
-    // ৭. টাস্ক লিস্টের একদম উপরের প্রথম দৃশ্যমান টাস্ক কার্ডে ক্লিক করা
-    let cards = Array.from(document.querySelectorAll('div, li, a')).filter(el => {
-      let t = (el.innerText || '').trim();
-      let rect = el.getBoundingClientRect();
-      return (
-        (t.startsWith('Follow on Instagram') || t.startsWith('Like on Instagram')) &&
-        !t.includes('On review') &&
-        rect.width > 150 &&
-        rect.height > 40 &&
-        rect.height < 140
-      );
-    });
-
-    if (cards.length > 0) {
-      // কার্ডের ভেতরের টাইটেল টেক্সট বা সরাসরি কার্ডে ক্লিক পাঠানো
-      let firstCard = cards[0];
-      let titleEl = Array.from(firstCard.querySelectorAll('span, div, p')).find(
-        el => el.innerText && (el.innerText.trim().startsWith('Follow on Instagram') || el.innerText.trim().startsWith('Like on Instagram'))
-      );
-      this.realClick(titleEl || firstCard);
-      return 'OPENED_MODAL';
+    // 7. Click the first task card in the feed
+    var allDivs = document.querySelectorAll('div, li, a');
+    for (var d = 0; d < allDivs.length; d++) {
+      var el = allDivs[d];
+      var cardTxt = (el.innerText || '').trim();
+      var cRect = el.getBoundingClientRect();
+      if ((cardTxt.indexOf('Follow on Instagram') === 0 || cardTxt.indexOf('Like on Instagram') === 0) &&
+          cardTxt.indexOf('On review') === -1 &&
+          cRect.width > 150 &&
+          cRect.height > 40 &&
+          cRect.height < 140) {
+        this.realClick(el);
+        return 'OPENED_MODAL';
+      }
     }
 
     return 'SCANNING';
   },
 
   runIgStep: function (isPost) {
-    if (window.location.href.includes('/accounts/login')) return 'LOGIN_REQUIRED';
+    if (window.location.href.indexOf('/accounts/login') !== -1) return 'LOGIN_REQUIRED';
 
-    let cont = Array.from(document.querySelectorAll('button, div[role="button"]')).find(
-      b => b.innerText && b.innerText.trim() === 'Continue'
+    var clickables = Array.prototype.slice.call(
+      document.querySelectorAll('button, div[role="button"]')
     );
-    if (cont) {
-      this.realClick(cont);
-      return 'CONTINUED';
+
+    for (var i = 0; i < clickables.length; i++) {
+      if ((clickables[i].innerText || '').trim() === 'Continue') {
+        this.realClick(clickables[i]);
+        return 'CONTINUED';
+      }
     }
 
     if (isPost) {
-      let unlike = document.querySelector('svg[aria-label="Unlike"]');
-      if (unlike) return 'ALREADY_LIKED';
-      let likeSvg = document.querySelector('svg[aria-label="Like"]');
+      if (document.querySelector('svg[aria-label="Unlike"]')) return 'ALREADY_LIKED';
+      var likeSvg = document.querySelector('svg[aria-label="Like"]');
       if (likeSvg) {
-        let btn = likeSvg.closest('[role="button"]') || likeSvg.closest('button') || likeSvg.parentElement;
+        var btn = likeSvg.closest('[role="button"]') || likeSvg.closest('button') || likeSvg.parentElement;
         if (btn) {
           this.realClick(btn);
           return 'LIKED';
@@ -142,40 +160,44 @@ window.PR_REMOTE_ENGINE = {
       }
       return 'LIKE_NOT_FOUND';
     } else {
-      let btns = Array.from(document.querySelectorAll('header button, main button, div[role="button"]'));
-      let followBtn = btns.find(
-        b => b.innerText && (b.innerText.trim() === 'Follow' || b.innerText.trim() === 'Follow Back')
+      var btns = Array.prototype.slice.call(
+        document.querySelectorAll('header button, main button, div[role="button"]')
       );
-      if (followBtn) {
-        this.realClick(followBtn);
-        return 'FOLLOWED';
+      for (var j = 0; j < btns.length; j++) {
+        var txt = (btns[j].innerText || '').trim();
+        if (txt === 'Follow' || txt === 'Follow Back') {
+          this.realClick(btns[j]);
+          return 'FOLLOWED';
+        }
+        if (txt === 'Following' || txt === 'Requested') {
+          return 'ALREADY_FOLLOWING';
+        }
       }
-      let following = btns.find(
-        b => b.innerText && (b.innerText.trim() === 'Following' || b.innerText.trim() === 'Requested')
-      );
-      if (following) return 'ALREADY_FOLLOWING';
       return 'FOLLOW_NOT_FOUND';
     }
   },
 
   runVerifyStep: function () {
-    let btns = Array.from(document.querySelectorAll('button, a, div[role="button"]'));
-    let chk = btns.find(
-      b =>
-        b.innerText &&
-        (b.innerText.includes('Check my') || b.innerText.includes('Confirm your') || b.innerText.includes('Confirm'))
+    var btns = Array.prototype.slice.call(
+      document.querySelectorAll('button, a, div[role="button"]')
     );
-    if (chk) {
-      this.realClick(chk);
-      return 'CHECKED';
+    for (var i = 0; i < btns.length; i++) {
+      var txt = btns[i].innerText || '';
+      if (txt.indexOf('Check my') !== -1 || txt.indexOf('Confirm your') !== -1 || txt.indexOf('Confirm') !== -1) {
+        this.realClick(btns[i]);
+        return 'CHECKED';
+      }
     }
     return 'NO_CHECK';
   },
 
   runNextStep: function () {
-    let n = Array.from(document.querySelectorAll('button, a')).find(
-      b => b.innerText && b.innerText.trim().startsWith('Next')
-    );
-    if (n) this.realClick(n);
+    var btns = Array.prototype.slice.call(document.querySelectorAll('button, a'));
+    for (var i = 0; i < btns.length; i++) {
+      if ((btns[i].innerText || '').trim().indexOf('Next') === 0) {
+        this.realClick(btns[i]);
+        break;
+      }
+    }
   }
 };
