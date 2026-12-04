@@ -1,28 +1,65 @@
 window.PR_REMOTE_ENGINE = {
-  realClick: function (el) {
+  realClick: function (el, skipScroll) {
     if (!el) return;
-    try {
-      el.scrollIntoView({ block: 'center', behavior: 'instant' });
-    } catch (e) {}
+    if (!skipScroll) {
+      try {
+        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      } catch (e) {}
+    }
 
     var rect = el.getBoundingClientRect();
     var cx = rect.left + rect.width / 2;
     var cy = rect.top + rect.height / 2;
-    var target = document.elementFromPoint(cx, cy) || el;
 
-    var events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
-    for (var i = 0; i < events.length; i++) {
+    var targets = [el];
+    var childSpan = el.querySelector('span');
+    if (childSpan) targets.push(childSpan);
+
+    for (var t = 0; t < targets.length; t++) {
+      var node = targets[t];
       try {
-        target.dispatchEvent(new MouseEvent(events[i], {
-          bubbles: true,
-          cancelable: true,
-          view: window,
-          clientX: cx,
-          clientY: cy
-        }));
+        if (typeof Touch !== 'undefined' && typeof TouchEvent !== 'undefined') {
+          var touchObj = new Touch({
+            identifier: Date.now() + t,
+            target: node,
+            clientX: cx,
+            clientY: cy,
+            screenX: cx,
+            screenY: cy,
+            pageX: cx,
+            pageY: cy
+          });
+          node.dispatchEvent(new TouchEvent('touchstart', {
+            cancelable: true,
+            bubbles: true,
+            touches: [touchObj],
+            targetTouches: [touchObj],
+            changedTouches: [touchObj]
+          }));
+          node.dispatchEvent(new TouchEvent('touchend', {
+            cancelable: true,
+            bubbles: true,
+            touches: [],
+            targetTouches: [],
+            changedTouches: [touchObj]
+          }));
+        }
       } catch (err) {}
+
+      var events = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+      for (var i = 0; i < events.length; i++) {
+        try {
+          node.dispatchEvent(new MouseEvent(events[i], {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+            clientX: cx,
+            clientY: cy
+          }));
+        } catch (err) {}
+      }
+      try { node.click(); } catch (err) {}
     }
-    try { el.click(); } catch (err) {}
   },
 
   runPrStep: function () {
@@ -49,11 +86,11 @@ window.PR_REMOTE_ENGINE = {
     for (var i = 0; i < allClickables.length; i++) {
       var t = (allClickables[i].innerText || '').trim();
       if (t.indexOf('Try again') !== -1) {
-        this.realClick(allClickables[i]);
+        this.realClick(allClickables[i], true);
         return 'RETRY';
       }
       if (bodyText.indexOf('All places are taken') !== -1 && t.indexOf('Next task') !== -1) {
-        this.realClick(allClickables[i]);
+        this.realClick(allClickables[i], true);
         return 'SKIPPED_FULL';
       }
     }
@@ -64,7 +101,7 @@ window.PR_REMOTE_ENGINE = {
         bodyText.indexOf('Open the post') === -1) {
       for (var j = 0; j < allClickables.length; j++) {
         if ((allClickables[j].innerText || '').trim() === 'Continue') {
-          this.realClick(allClickables[j]);
+          this.realClick(allClickables[j], true);
           return 'CONTINUED_TASK';
         }
       }
@@ -92,15 +129,15 @@ window.PR_REMOTE_ENGINE = {
       return 'COUNTDOWN_WAIT';
     }
 
-    // 5. Click orange Start button inside modal (matches "Start", "Start • $0.0021", "Start - $0.002", etc.)
-    var buttons = document.querySelectorAll('button');
-    for (var b = 0; b < buttons.length; b++) {
-      var btn = buttons[b];
+    // 5. Click orange Start button inside modal (skipScroll = true so modal never shifts)
+    var modalBtns = document.querySelectorAll('button, div[role="button"], a');
+    for (var b = 0; b < modalBtns.length; b++) {
+      var btn = modalBtns[b];
       var bText = (btn.innerText || btn.textContent || '').replace(/\s+/g, ' ').trim();
       var rect = btn.getBoundingClientRect();
-      if (rect.width > 60 && rect.height > 20 && !btn.disabled) {
+      if (rect.width > 80 && rect.height > 25 && !btn.disabled) {
         if (bText === 'Start' || (bText.indexOf('Start') === 0 && bText.indexOf('$') !== -1)) {
-          this.realClick(btn);
+          this.realClick(btn, true);
           return 'CLICKED_START';
         }
       }
@@ -126,7 +163,7 @@ window.PR_REMOTE_ENGINE = {
           cRect.width > 150 &&
           cRect.height > 40 &&
           cRect.height < 140) {
-        this.realClick(el);
+        this.realClick(el, false);
         return 'OPENED_MODAL';
       }
     }
@@ -143,7 +180,7 @@ window.PR_REMOTE_ENGINE = {
 
     for (var i = 0; i < clickables.length; i++) {
       if ((clickables[i].innerText || '').trim() === 'Continue') {
-        this.realClick(clickables[i]);
+        this.realClick(clickables[i], true);
         return 'CONTINUED';
       }
     }
@@ -154,7 +191,7 @@ window.PR_REMOTE_ENGINE = {
       if (likeSvg) {
         var btn = likeSvg.closest('[role="button"]') || likeSvg.closest('button') || likeSvg.parentElement;
         if (btn) {
-          this.realClick(btn);
+          this.realClick(btn, true);
           return 'LIKED';
         }
       }
@@ -166,7 +203,7 @@ window.PR_REMOTE_ENGINE = {
       for (var j = 0; j < btns.length; j++) {
         var txt = (btns[j].innerText || '').trim();
         if (txt === 'Follow' || txt === 'Follow Back') {
-          this.realClick(btns[j]);
+          this.realClick(btns[j], true);
           return 'FOLLOWED';
         }
         if (txt === 'Following' || txt === 'Requested') {
@@ -184,7 +221,7 @@ window.PR_REMOTE_ENGINE = {
     for (var i = 0; i < btns.length; i++) {
       var txt = btns[i].innerText || '';
       if (txt.indexOf('Check my') !== -1 || txt.indexOf('Confirm your') !== -1 || txt.indexOf('Confirm') !== -1) {
-        this.realClick(btns[i]);
+        this.realClick(btns[i], true);
         return 'CHECKED';
       }
     }
@@ -195,7 +232,7 @@ window.PR_REMOTE_ENGINE = {
     var btns = Array.prototype.slice.call(document.querySelectorAll('button, a'));
     for (var i = 0; i < btns.length; i++) {
       if ((btns[i].innerText || '').trim().indexOf('Next') === 0) {
-        this.realClick(btns[i]);
+        this.realClick(btns[i], true);
         break;
       }
     }
