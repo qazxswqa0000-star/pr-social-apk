@@ -7,7 +7,7 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { background: #110f10; color: #e2e8f0; padding: 14px; }
-    .card { background: #181618; border: 1px solid #2b2729; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+    .card { background: #181618; border: 1px solid #2b2729; border-radius: 12px; padding: 15px; margin-bottom: 12px; }
     .gold { color: #d4af37; }
     .muted { color: #8b949e; font-size: 12px; }
     h1 { font-size: 17px; letter-spacing: 0.5px; margin-bottom: 3px; }
@@ -18,11 +18,11 @@
     }
     .row { display: flex; gap: 8px; }
     button {
-      border: none; border-radius: 8px; padding: 11px 14px; font-weight: 700; font-size: 13px;
+      border: none; border-radius: 8px; padding: 11px 12px; font-weight: 700; font-size: 12px;
       cursor: pointer; width: 100%; transition: 0.15s;
     }
     .btn-gold { background: #d4af37; color: #110f10; }
-    .btn-dark { background: #262325; color: #e2e8f0; width: auto; white-space: nowrap; }
+    .btn-dark { background: #262325; color: #e2e8f0; border: 1px solid #3a3538; }
     .btn-green { background: #238636; color: #fff; }
     .btn-red { background: #b62324; color: #fff; }
     .badge {
@@ -31,7 +31,7 @@
     }
     .console {
       background: #0a090a; border: 1px solid #262325; border-radius: 8px; padding: 10px;
-      height: 190px; overflow-y: auto; font-family: monospace; font-size: 11px; color: #98c379; line-height: 1.45;
+      height: 185px; overflow-y: auto; font-family: monospace; font-size: 11px; color: #98c379; line-height: 1.45;
     }
     .hidden { display: none; }
     .error-msg { color: #f85149; font-size: 12px; margin-top: 8px; }
@@ -47,7 +47,7 @@
     <label>Hardware Device ID</label>
     <div class="row">
       <input type="text" id="deviceIdInput" readonly />
-      <button class="btn-dark" onclick="copyDeviceId()">Copy ID</button>
+      <button class="btn-dark" style="width:auto; white-space:nowrap;" onclick="copyDeviceId()">Copy ID</button>
     </div>
 
     <label>License Key</label>
@@ -71,15 +71,20 @@
       <label>Target Tasks (0 = Unlimited)</label>
       <input type="number" id="targetInput" value="50" />
 
-      <label>PR.SOCIAL Session Cookie (JSON or Session)</label>
+      <label>PR.SOCIAL Session Cookie (Optional if logged in via Browser)</label>
       <textarea id="prCookieInput" rows="2" placeholder="Paste PR.SOCIAL JSON cookies..."></textarea>
 
-      <label>Instagram Session ID / JSON (Required)</label>
-      <textarea id="igCookieInput" rows="2" placeholder="Paste Instagram sessionid or JSON cookies..."></textarea>
+      <label>Instagram Session Cookie (Optional if logged in via Browser)</label>
+      <textarea id="igCookieInput" rows="2" placeholder="Paste Instagram JSON cookies..."></textarea>
 
       <div class="row" style="margin-top: 12px;">
         <button class="btn-green" id="startBtn" onclick="startEngine()">START ENGINE</button>
         <button class="btn-red" id="stopBtn" onclick="stopEngine()" disabled>STOP</button>
+      </div>
+
+      <div class="row" style="margin-top: 8px;">
+        <button class="btn-dark" onclick="openBrowserView('pr')">Open PR.SOCIAL Login</button>
+        <button class="btn-dark" onclick="openBrowserView('ig')">Open Instagram Login</button>
       </div>
     </div>
 
@@ -176,16 +181,18 @@
       document.getElementById("daysBadge").innerText = `LICENSE ACTIVE  |  ${daysLeft} DAYS LEFT`;
       document.getElementById("igCookieInput").value = localStorage.getItem("pr_ig_cookie") || "";
       document.getElementById("prCookieInput").value = localStorage.getItem("pr_pr_cookie") || "";
-      window.onNativeLog("Mobile engine initialized. Ready to start.");
+      window.onNativeLog("Ready. Log in via browser buttons or paste cookies.");
+    }
+
+    function openBrowserView(site) {
+      if (window.AndroidEngine) {
+        window.AndroidEngine.showBrowser(site);
+      }
     }
 
     function startEngine() {
       const igCookie = document.getElementById("igCookieInput").value.trim();
       const prCookie = document.getElementById("prCookieInput").value.trim();
-      if (!igCookie) {
-        alert("Please paste your Instagram session cookie first.");
-        return;
-      }
       localStorage.setItem("pr_ig_cookie", igCookie);
       localStorage.setItem("pr_pr_cookie", prCookie);
 
@@ -197,8 +204,6 @@
 
       if (window.AndroidEngine) {
         window.AndroidEngine.startAutomation(prCookie, igCookie, targetTasks);
-      } else {
-        window.onNativeLog("ERROR: Native Android Bridge not attached.");
       }
     }
 
