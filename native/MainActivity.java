@@ -16,6 +16,10 @@ import android.widget.LinearLayout;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.Random;
 
 public class MainActivity extends BridgeActivity {
@@ -32,9 +36,11 @@ public class MainActivity extends BridgeActivity {
     private boolean waitingForIg = false;
     private Random random = new Random();
 
-    // Windows 10 Chrome Desktop User-Agent
-    private static final String DESKTOP_USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+    // GitHub Raw URL for live remote updates without APK rebuild
+    private static final String REMOTE_ENGINE_URL =
+            "https://raw.githubusercontent.com/qazxswqa0000-star/pr-social-apk/main/www/engine.js";
+
+    private String cachedRemoteScript = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,15 +55,17 @@ public class MainActivity extends BridgeActivity {
         prWebView = new WebView(this);
         igWebView = new WebView(this);
 
-        configureDesktopWebView(prWebView);
-        configureDesktopWebView(igWebView);
+        configureMobileWebView(prWebView);
+        configureMobileWebView(igWebView);
 
         prWebView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                injectDesktopViewport(view);
+                if (!cachedRemoteScript.isEmpty()) {
+                    view.evaluateJavascript(cachedRemoteScript, null);
+                }
                 if (isRunning) {
-                    sendLog("Desktop PR.SOCIAL loaded: " + url);
+                    sendLog("PR.SOCIAL loaded: " + url);
                 }
             }
         });
@@ -65,10 +73,12 @@ public class MainActivity extends BridgeActivity {
         igWebView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                injectDesktopViewport(view);
+                if (!cachedRemoteScript.isEmpty()) {
+                    view.evaluateJavascript(cachedRemoteScript, null);
+                }
                 if (isRunning && waitingForIg && url.contains("instagram.com")) {
-                    sendLog("Desktop Instagram target loaded. Executing...");
-                    handler.postDelayed(() -> executeInstagramAction(url), 3000 + random.nextInt(1500));
+                    sendLog("Instagram target loaded. Executing...");
+                    handler.postDelayed(() -> executeInstagramAction(url), 3200 + random.nextInt(1500));
                 }
             }
         });
@@ -103,33 +113,19 @@ public class MainActivity extends BridgeActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
-    private void configureDesktopWebView(WebView wv) {
+    private void configureMobileWebView(WebView wv) {
         WebSettings settings = wv.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setUserAgentString(DESKTOP_USER_AGENT);
-        settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);
-        settings.setSupportZoom(true);
-        settings.setBuiltInZoomControls(true);
-        settings.setDisplayZoomControls(false);
-        wv.setInitialScale(50);
-
+        settings.setUserAgentString("Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36");
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
-    }
-
-    private void injectDesktopViewport(WebView wv) {
-        String js = "var meta = document.querySelector('meta[name=\"viewport\"]');" +
-                "if (!meta) { meta = document.createElement('meta'); meta.name = 'viewport'; document.head.appendChild(meta); }" +
-                "meta.content = 'width=1280, initial-scale=0.5';";
-        wv.evaluateJavascript(js, null);
     }
 
     private void hideBrowserOverlay() {
         CookieManager.getInstance().flush();
         browserOverlay.setVisibility(View.GONE);
-        sendLog("Desktop browser session saved.");
+        sendLog("Browser session saved.");
     }
 
     private void sendLog(String msg) {
@@ -143,6 +139,33 @@ public class MainActivity extends BridgeActivity {
 
     private void notifyStopped() {
         handler.post(() -> bridge.getWebView().evaluateJavascript("window.onNativeStopped()", null));
+    }
+
+    private void fetchRemoteEngineAndStart() {
+        new Thread(() -> {
+            try {
+                URL url = new URL(REMOTE_ENGINE_URL + "?t=" + System.currentTimeMillis());
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
+                BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line).append("\n");
+                }
+                reader.close();
+                cachedRemoteScript = sb.toString();
+                sendLog("Engine synced with cloud script.");
+            } catch (Exception e) {
+                sendLog("Using cached engine script.");
+            }
+
+            handler.post(() -> {
+                prWebView.loadUrl("https://pr.social/tasks");
+                handler.postDelayed(MainActivity.this::runPrLoop, 4000);
+            });
+        }).start();
     }
 
     private void applyCookies(String rawInput, String defaultUrl, String defaultDomain) {
@@ -186,39 +209,9 @@ public class MainActivity extends BridgeActivity {
             return;
         }
 
-        // হুবহু ডেস্কটপ সাইটের লজিক (pr_bot_gui.py অনুযায়ী)
-        String js = "(function() {" +
-                "  let url = window.location.href;" +
-                "  if (url.includes('/login') || document.querySelector('input[type=\"password\"]')) return 'LOGIN_REQUIRED';" +
-                "  if (url.includes('/my-tasks')) { window.location.href = 'https://pr.social/tasks'; return 'REDIRECT_TASKS'; }" +
-                "  let bodyText = document.body ? document.body.innerText : '';" +
-                "  if (bodyText.includes('No tasks on Instagram right now')) return 'NO_TASKS';" +
-                "  let btns = Array.from(document.querySelectorAll('button, a, div[role=\"button\"]'));" +
-                "  let retry = btns.find(b => b.innerText && b.innerText.includes('Try again'));" +
-                "  if (retry) { retry.click(); return 'RETRY'; }" +
-                "  let nextTask = btns.find(b => b.innerText && b.innerText.includes('Next task'));" +
-                "  if (bodyText.includes('All places are taken') && nextTask) { nextTask.click(); return 'SKIPPED_FULL'; }" +
-                "  let igLink = Array.from(document.querySelectorAll('a, span, div')).find(el => {" +
-                "    let t = el.innerText || '';" +
-                "    let h = el.href || '';" +
-                "    return (t.includes('www.instagr') || h.includes('instagram.com/')) && el.offsetParent !== null;" +
-                "  });" +
-                "  if (igLink) {" +
-                "    let href = igLink.href || (igLink.closest('a') ? igLink.closest('a').href : '');" +
-                "    if (!href) {" +
-                "      let m = igLink.innerText.match(/https?:\\/\\/[^\\s]+/);" +
-                "      if (m) href = m[0];" +
-                "    }" +
-                "    if (href && href.includes('instagr')) return 'OPEN_IG|' + href;" +
-                "  }" +
-                "  let startBtn = btns.find(b => b.innerText && b.innerText.trim() === 'Start' && !b.disabled && b.offsetParent !== null);" +
-                "  if (startBtn) { startBtn.click(); return 'CLICKED_START'; }" +
-                "  let igTab = btns.find(b => b.innerText && b.innerText.trim() === 'Instagram');" +
-                "  if (igTab && !bodyText.includes('Follow on Instagram') && !bodyText.includes('Like on Instagram')) { igTab.click(); return 'CLICKED_TAB'; }" +
-                "  return 'SCANNING';" +
-                "})();";
+        String callJs = cachedRemoteScript + "\n(window.PR_REMOTE_ENGINE ? window.PR_REMOTE_ENGINE.runPrStep() : 'SCANNING');";
 
-        prWebView.evaluateJavascript(js, value -> {
+        prWebView.evaluateJavascript(callJs, value -> {
             if (!isRunning) return;
             String res = value != null ? value.replace("\"", "") : "SCANNING";
 
@@ -228,7 +221,7 @@ public class MainActivity extends BridgeActivity {
                 notifyStopped();
                 return;
             } else if (res.equals("REDIRECT_TASKS")) {
-                sendLog("Navigating to Desktop Tasks feed...");
+                sendLog("Navigating to live Tasks feed...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 3000);
             } else if (res.equals("NO_TASKS")) {
@@ -236,31 +229,31 @@ public class MainActivity extends BridgeActivity {
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 3500);
             } else if (res.equals("RETRY") || res.equals("SKIPPED_FULL")) {
-                sendLog("Task full/unavailable. Skipping to next...");
+                sendLog("Task full/unavailable. Skipping...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 2000);
-            } else if (res.equals("CLICKED_TAB")) {
-                sendLog("Selected Instagram category tab...");
+            } else if (res.equals("OPENED_MODAL")) {
+                sendLog("Task modal opened. Clicking Start...");
                 stuckCounter = 0;
-                handler.postDelayed(this::runPrLoop, 2000);
+                handler.postDelayed(this::runPrLoop, 1800);
             } else if (res.equals("CLICKED_START")) {
-                sendLog("Initiating Task #" + (completedTasks + 1) + "...");
+                sendLog("Started Task #" + (completedTasks + 1) + ". Fetching target URL...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 2000);
             } else if (res.startsWith("OPEN_IG|")) {
                 String igUrl = res.split("\\|", 2)[1];
                 stuckCounter = 0;
                 waitingForIg = true;
-                sendLog("Opening Instagram desktop target...");
+                sendLog("Opening Instagram target...");
                 igWebView.loadUrl(igUrl);
                 handler.postDelayed(this::runPrLoop, 2500);
             } else {
                 stuckCounter++;
                 if (stuckCounter == 2 || stuckCounter == 5) {
-                    sendLog("Scanning Desktop PR.SOCIAL feed...");
+                    sendLog("Scanning tasks (" + res + ")...");
                 }
                 if (stuckCounter >= 7) {
-                    sendLog("Refreshing Desktop workspace...");
+                    sendLog("Refreshing PR.SOCIAL tasks...");
                     prWebView.loadUrl("https://pr.social/tasks");
                     stuckCounter = 0;
                     handler.postDelayed(this::runPrLoop, 3500);
@@ -275,30 +268,9 @@ public class MainActivity extends BridgeActivity {
         if (!isRunning) return;
 
         boolean isPost = url.contains("/p/") || url.contains("/reel/") || url.contains("/tv/");
-        String js = "(function() {" +
-                "  if (window.location.href.includes('/accounts/login')) return 'LOGIN_REQUIRED';" +
-                "  let cont = Array.from(document.querySelectorAll('button, div[role=\"button\"]')).find(b => b.innerText && b.innerText.trim() === 'Continue');" +
-                "  if (cont) { cont.click(); return 'CONTINUED'; }" +
-                (isPost ?
-                "  let unlike = document.querySelector('svg[aria-label=\"Unlike\"]');" +
-                "  if (unlike) return 'ALREADY_LIKED';" +
-                "  let likeSvg = document.querySelector('svg[aria-label=\"Like\"]');" +
-                "  if (likeSvg) {" +
-                "    let btn = likeSvg.closest('[role=\"button\"]') || likeSvg.closest('button') || likeSvg.parentElement;" +
-                "    if (btn) { btn.click(); return 'LIKED'; }" +
-                "  }" +
-                "  return 'LIKE_NOT_FOUND';"
-                :
-                "  let btns = Array.from(document.querySelectorAll('header button, main button, div[role=\"button\"]'));" +
-                "  let followBtn = btns.find(b => b.innerText && (b.innerText.trim() === 'Follow' || b.innerText.trim() === 'Follow Back'));" +
-                "  if (followBtn) { followBtn.click(); return 'FOLLOWED'; }" +
-                "  let following = btns.find(b => b.innerText && (b.innerText.trim() === 'Following' || b.innerText.trim() === 'Requested'));" +
-                "  if (following) return 'ALREADY_FOLLOWING';" +
-                "  return 'FOLLOW_NOT_FOUND';"
-                ) +
-                "})();";
+        String callJs = cachedRemoteScript + "\n(window.PR_REMOTE_ENGINE ? window.PR_REMOTE_ENGINE.runIgStep(" + isPost + ") : 'UNKNOWN');";
 
-        igWebView.evaluateJavascript(js, value -> {
+        igWebView.evaluateJavascript(callJs, value -> {
             String status = value != null ? value.replace("\"", "") : "UNKNOWN";
             if (status.equals("LOGIN_REQUIRED")) {
                 sendLog("ERROR: Instagram not logged in! Tap 'Open Instagram Login'.");
@@ -313,19 +285,14 @@ public class MainActivity extends BridgeActivity {
             }
 
             boolean success = status.equals("LIKED") || status.equals("FOLLOWED") || status.equals("ALREADY_LIKED") || status.equals("ALREADY_FOLLOWING");
-            sendLog("Desktop Instagram action: " + status);
+            sendLog("Instagram result: " + status);
 
             handler.postDelayed(() -> verifyOnPrSocial(success), 2500);
         });
     }
 
     private void verifyOnPrSocial(boolean actionSuccess) {
-        String checkJs = "(function() {" +
-                "  let btns = Array.from(document.querySelectorAll('button, a'));" +
-                "  let chk = btns.find(b => b.innerText && (b.innerText.includes('Check my') || b.innerText.includes('Confirm')));" +
-                "  if (chk) { chk.click(); return 'CHECKED'; }" +
-                "  return 'NO_CHECK';" +
-                "})();";
+        String checkJs = cachedRemoteScript + "\n(window.PR_REMOTE_ENGINE ? window.PR_REMOTE_ENGINE.runVerifyStep() : 'NO_CHECK');";
 
         prWebView.evaluateJavascript(checkJs, res -> {
             if (actionSuccess) {
@@ -334,7 +301,8 @@ public class MainActivity extends BridgeActivity {
                 sendLog("Task #" + completedTasks + " verified and completed.");
             }
             handler.postDelayed(() -> {
-                prWebView.evaluateJavascript("(function(){ let n = Array.from(document.querySelectorAll('button, a')).find(b => b.innerText && b.innerText.trim() === 'Next'); if(n) n.click(); })();", null);
+                String nextJs = cachedRemoteScript + "\nif(window.PR_REMOTE_ENGINE) window.PR_REMOTE_ENGINE.runNextStep();";
+                prWebView.evaluateJavascript(nextJs, null);
                 waitingForIg = false;
                 runPrLoop();
             }, 2500);
@@ -373,9 +341,8 @@ public class MainActivity extends BridgeActivity {
                     applyCookies(igCookies, "https://www.instagram.com", ".instagram.com");
                 }
 
-                sendLog("Loading Desktop PR.SOCIAL task feed...");
-                prWebView.loadUrl("https://pr.social/tasks");
-                handler.postDelayed(MainActivity.this::runPrLoop, 4000);
+                sendLog("Syncing engine & loading PR.SOCIAL...");
+                fetchRemoteEngineAndStart();
             });
         }
 
