@@ -32,6 +32,10 @@ public class MainActivity extends BridgeActivity {
     private boolean waitingForIg = false;
     private Random random = new Random();
 
+    // Windows 10 Chrome Desktop User-Agent
+    private static final String DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -45,14 +49,15 @@ public class MainActivity extends BridgeActivity {
         prWebView = new WebView(this);
         igWebView = new WebView(this);
 
-        configureWebView(prWebView);
-        configureWebView(igWebView);
+        configureDesktopWebView(prWebView);
+        configureDesktopWebView(igWebView);
 
         prWebView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
+                injectDesktopViewport(view);
                 if (isRunning) {
-                    sendLog("PR.SOCIAL loaded: " + url);
+                    sendLog("Desktop PR.SOCIAL loaded: " + url);
                 }
             }
         });
@@ -60,8 +65,9 @@ public class MainActivity extends BridgeActivity {
         igWebView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
+                injectDesktopViewport(view);
                 if (isRunning && waitingForIg && url.contains("instagram.com")) {
-                    sendLog("Instagram target loaded. Executing...");
+                    sendLog("Desktop Instagram target loaded. Executing...");
                     handler.postDelayed(() -> executeInstagramAction(url), 3000 + random.nextInt(1500));
                 }
             }
@@ -97,19 +103,33 @@ public class MainActivity extends BridgeActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
-    private void hideBrowserOverlay() {
-        CookieManager.getInstance().flush();
-        browserOverlay.setVisibility(View.GONE);
-        sendLog("Browser session saved.");
-    }
-
-    private void configureWebView(WebView wv) {
+    private void configureDesktopWebView(WebView wv) {
         WebSettings settings = wv.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setUserAgentString("Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
+        settings.setUserAgentString(DESKTOP_USER_AGENT);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setSupportZoom(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        wv.setInitialScale(50);
+
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
+    }
+
+    private void injectDesktopViewport(WebView wv) {
+        String js = "var meta = document.querySelector('meta[name=\"viewport\"]');" +
+                "if (!meta) { meta = document.createElement('meta'); meta.name = 'viewport'; document.head.appendChild(meta); }" +
+                "meta.content = 'width=1280, initial-scale=0.5';";
+        wv.evaluateJavascript(js, null);
+    }
+
+    private void hideBrowserOverlay() {
+        CookieManager.getInstance().flush();
+        browserOverlay.setVisibility(View.GONE);
+        sendLog("Desktop browser session saved.");
     }
 
     private void sendLog(String msg) {
@@ -166,9 +186,11 @@ public class MainActivity extends BridgeActivity {
             return;
         }
 
+        // হুবহু ডেস্কটপ সাইটের লজিক (pr_bot_gui.py অনুযায়ী)
         String js = "(function() {" +
                 "  let url = window.location.href;" +
                 "  if (url.includes('/login') || document.querySelector('input[type=\"password\"]')) return 'LOGIN_REQUIRED';" +
+                "  if (url.includes('/my-tasks')) { window.location.href = 'https://pr.social/tasks'; return 'REDIRECT_TASKS'; }" +
                 "  let bodyText = document.body ? document.body.innerText : '';" +
                 "  if (bodyText.includes('No tasks on Instagram right now')) return 'NO_TASKS';" +
                 "  let btns = Array.from(document.querySelectorAll('button, a, div[role=\"button\"]'));" +
@@ -176,11 +198,10 @@ public class MainActivity extends BridgeActivity {
                 "  if (retry) { retry.click(); return 'RETRY'; }" +
                 "  let nextTask = btns.find(b => b.innerText && b.innerText.includes('Next task'));" +
                 "  if (bodyText.includes('All places are taken') && nextTask) { nextTask.click(); return 'SKIPPED_FULL'; }" +
-                // ১. ইনস্টাগ্রাম লিংক বা 'Open the profile' বাটন চেক
                 "  let igLink = Array.from(document.querySelectorAll('a, span, div')).find(el => {" +
-                "    let h = el.href || '';" +
                 "    let t = el.innerText || '';" +
-                "    return h.includes('instagram.com') || t.includes('www.instagr') || t.includes('instagram.com/');" +
+                "    let h = el.href || '';" +
+                "    return (t.includes('www.instagr') || h.includes('instagram.com/')) && el.offsetParent !== null;" +
                 "  });" +
                 "  if (igLink) {" +
                 "    let href = igLink.href || (igLink.closest('a') ? igLink.closest('a').href : '');" +
@@ -190,15 +211,10 @@ public class MainActivity extends BridgeActivity {
                 "    }" +
                 "    if (href && href.includes('instagr')) return 'OPEN_IG|' + href;" +
                 "  }" +
-                // ২. পপআপ শীটের 'Start - $0.002' বা 'Start' বাটনে ক্লিক
-                "  let startBtn = btns.find(b => b.innerText && b.innerText.trim().startsWith('Start') && b.offsetParent !== null);" +
+                "  let startBtn = btns.find(b => b.innerText && b.innerText.trim() === 'Start' && !b.disabled && b.offsetParent !== null);" +
                 "  if (startBtn) { startBtn.click(); return 'CLICKED_START'; }" +
-                // ৩. টাস্ক লিস্টের 'Follow on Instagram' বা 'Like on Instagram' কার্ডে ক্লিক করে শীট ওপেন করা
-                "  let taskCards = Array.from(document.querySelectorAll('div, a, li')).filter(el => {" +
-                "    let t = el.innerText ? el.innerText.trim() : '';" +
-                "    return (t.startsWith('Follow on Instagram') || t.startsWith('Like on Instagram')) && el.children.length > 0 && el.offsetHeight > 40 && el.offsetHeight < 140;" +
-                "  });" +
-                "  if (taskCards.length > 0) { taskCards[0].click(); return 'OPENED_TASK_SHEET'; }" +
+                "  let igTab = btns.find(b => b.innerText && b.innerText.trim() === 'Instagram');" +
+                "  if (igTab && !bodyText.includes('Follow on Instagram') && !bodyText.includes('Like on Instagram')) { igTab.click(); return 'CLICKED_TAB'; }" +
                 "  return 'SCANNING';" +
                 "})();";
 
@@ -211,37 +227,41 @@ public class MainActivity extends BridgeActivity {
                 isRunning = false;
                 notifyStopped();
                 return;
+            } else if (res.equals("REDIRECT_TASKS")) {
+                sendLog("Navigating to Desktop Tasks feed...");
+                stuckCounter = 0;
+                handler.postDelayed(this::runPrLoop, 3000);
             } else if (res.equals("NO_TASKS")) {
                 sendLog("Standby: No active Instagram tasks right now...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 3500);
             } else if (res.equals("RETRY") || res.equals("SKIPPED_FULL")) {
-                sendLog("Task full/unavailable. Skipping...");
+                sendLog("Task full/unavailable. Skipping to next...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 2000);
-            } else if (res.equals("OPENED_TASK_SHEET")) {
-                sendLog("Selected task card. Opening action sheet...");
+            } else if (res.equals("CLICKED_TAB")) {
+                sendLog("Selected Instagram category tab...");
                 stuckCounter = 0;
-                handler.postDelayed(this::runPrLoop, 1500);
+                handler.postDelayed(this::runPrLoop, 2000);
             } else if (res.equals("CLICKED_START")) {
-                sendLog("Clicked Start for Task #" + (completedTasks + 1) + "...");
+                sendLog("Initiating Task #" + (completedTasks + 1) + "...");
                 stuckCounter = 0;
                 handler.postDelayed(this::runPrLoop, 2000);
             } else if (res.startsWith("OPEN_IG|")) {
                 String igUrl = res.split("\\|", 2)[1];
                 stuckCounter = 0;
                 waitingForIg = true;
-                sendLog("Opening Instagram target...");
+                sendLog("Opening Instagram desktop target...");
                 igWebView.loadUrl(igUrl);
                 handler.postDelayed(this::runPrLoop, 2500);
             } else {
                 stuckCounter++;
-                if (stuckCounter == 1 || stuckCounter == 4) {
-                    sendLog("Scanning PR.SOCIAL task list...");
+                if (stuckCounter == 2 || stuckCounter == 5) {
+                    sendLog("Scanning Desktop PR.SOCIAL feed...");
                 }
                 if (stuckCounter >= 7) {
-                    sendLog("Refreshing PR.SOCIAL feed...");
-                    prWebView.reload();
+                    sendLog("Refreshing Desktop workspace...");
+                    prWebView.loadUrl("https://pr.social/tasks");
                     stuckCounter = 0;
                     handler.postDelayed(this::runPrLoop, 3500);
                 } else {
@@ -293,7 +313,7 @@ public class MainActivity extends BridgeActivity {
             }
 
             boolean success = status.equals("LIKED") || status.equals("FOLLOWED") || status.equals("ALREADY_LIKED") || status.equals("ALREADY_FOLLOWING");
-            sendLog("Instagram action: " + status);
+            sendLog("Desktop Instagram action: " + status);
 
             handler.postDelayed(() -> verifyOnPrSocial(success), 2500);
         });
@@ -301,8 +321,8 @@ public class MainActivity extends BridgeActivity {
 
     private void verifyOnPrSocial(boolean actionSuccess) {
         String checkJs = "(function() {" +
-                "  let btns = Array.from(document.querySelectorAll('button, a, div[role=\"button\"]'));" +
-                "  let chk = btns.find(b => b.innerText && (b.innerText.includes('Check my') || b.innerText.includes('Confirm your follow') || b.innerText.includes('Confirm')));" +
+                "  let btns = Array.from(document.querySelectorAll('button, a'));" +
+                "  let chk = btns.find(b => b.innerText && (b.innerText.includes('Check my') || b.innerText.includes('Confirm')));" +
                 "  if (chk) { chk.click(); return 'CHECKED'; }" +
                 "  return 'NO_CHECK';" +
                 "})();";
@@ -314,7 +334,7 @@ public class MainActivity extends BridgeActivity {
                 sendLog("Task #" + completedTasks + " verified and completed.");
             }
             handler.postDelayed(() -> {
-                prWebView.evaluateJavascript("(function(){ let n = Array.from(document.querySelectorAll('button, a')).find(b => b.innerText && b.innerText.trim().startsWith('Next')); if(n) n.click(); })();", null);
+                prWebView.evaluateJavascript("(function(){ let n = Array.from(document.querySelectorAll('button, a')).find(b => b.innerText && b.innerText.trim() === 'Next'); if(n) n.click(); })();", null);
                 waitingForIg = false;
                 runPrLoop();
             }, 2500);
@@ -333,7 +353,7 @@ public class MainActivity extends BridgeActivity {
                 } else {
                     igWebView.setVisibility(View.GONE);
                     prWebView.setVisibility(View.VISIBLE);
-                    prWebView.loadUrl("https://pr.social/login");
+                    prWebView.loadUrl("https://pr.social/tasks");
                 }
             });
         }
@@ -353,7 +373,7 @@ public class MainActivity extends BridgeActivity {
                     applyCookies(igCookies, "https://www.instagram.com", ".instagram.com");
                 }
 
-                sendLog("Loading PR.SOCIAL task feed...");
+                sendLog("Loading Desktop PR.SOCIAL task feed...");
                 prWebView.loadUrl("https://pr.social/tasks");
                 handler.postDelayed(MainActivity.this::runPrLoop, 4000);
             });
