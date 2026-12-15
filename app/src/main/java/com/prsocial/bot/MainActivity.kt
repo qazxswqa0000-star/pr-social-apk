@@ -16,8 +16,19 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.webkit.*
-import android.widget.*
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONObject
@@ -26,7 +37,8 @@ import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Date
+import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.math.round
@@ -34,25 +46,23 @@ import kotlin.math.round
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        // Must match keygen.py & tg_keygen_bot.py
         const val MASTER_SECRET = "YEAXMI_PR_BOT_2026_SUPER_SECRET_KEY_#9988"
 
-        val BG_MAIN = Color.parseColor("#0B0E14")
-        val BG_CARD = Color.parseColor("#151B28")
-        val BG_INPUT = Color.parseColor("#1E2638")
-        val FG_TEXT = Color.parseColor("#F1F5F9")
-        val FG_MUTED = Color.parseColor("#94A3B8")
-        val ACCENT_GREEN = Color.parseColor("#10B981")
-        val ACCENT_GOLD = Color.parseColor("#F59E0B")
-        val ACCENT_BLUE = Color.parseColor("#3B82F6")
-        val ACCENT_RED = Color.parseColor("#EF4444")
-        val BORDER_COLOR = Color.parseColor("#263147")
+        val BG_MAIN: Int = Color.parseColor("#0B0E14")
+        val BG_CARD: Int = Color.parseColor("#151B28")
+        val BG_INPUT: Int = Color.parseColor("#1E2638")
+        val FG_TEXT: Int = Color.parseColor("#F1F5F9")
+        val FG_MUTED: Int = Color.parseColor("#94A3B8")
+        val ACCENT_GREEN: Int = Color.parseColor("#10B981")
+        val ACCENT_GOLD: Int = Color.parseColor("#F59E0B")
+        val ACCENT_BLUE: Int = Color.parseColor("#3B82F6")
+        val ACCENT_RED: Int = Color.parseColor("#EF4444")
+        val BORDER_COLOR: Int = Color.parseColor("#263147")
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences("pr_social_prefs", Context.MODE_PRIVATE) }
 
-    // Bot Runtime State
     private var isRunning = false
     private var isPaused = false
     private var completedTasks = 0
@@ -60,14 +70,11 @@ class MainActivity : AppCompatActivity() {
     private var doFollow = true
     private var doLike = true
 
-    // Engine Step Machine
-    // 0: PR_IDLE_CHECK, 1: PR_WAIT_LINK, 2: IG_WAIT_LOAD, 3: IG_CLICKED_WAIT, 4: PR_SUBMIT_WAIT
     private var engineState = 0
     private var stateTicks = 0
     private var standbyLogShown = false
     private var lastUrlOpened = ""
 
-    // UI References
     private lateinit var rootContainer: FrameLayout
     private lateinit var prWebView: WebView
     private lateinit var igWebView: WebView
@@ -80,7 +87,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnStop: Button
     private lateinit var targetInput: EditText
 
-    private val desktopUA =
+    private val mobileUA =
         "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,15 +100,14 @@ class MainActivity : AppCompatActivity() {
         }
         setContentView(rootContainer)
 
-        val (valid, daysLeft, msg) = checkSavedLicense()
-        if (valid) {
-            showDashboardUI(daysLeft)
+        val licResult = checkSavedLicense()
+        if (licResult.first) {
+            showDashboardUI(licResult.second)
         } else {
-            showActivationUI(msg)
+            showActivationUI(licResult.third)
         }
     }
 
-    // ==================== CRYPTO LICENSE SYSTEM ====================
     @SuppressLint("HardwareIds")
     private fun getDeviceId(): String {
         val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "UNKNOWN_ID"
@@ -118,7 +124,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun verifyLicenseKey(licenseKey: String, deviceId: String): Triple<Boolean, Double, String> {
         return try {
-            val parts = licenseKey.trim().uppercase().split("-")
+            val parts = licenseKey.trim().uppercase(Locale.US).split("-")
             if (parts.size != 2) return Triple(false, 0.0, "Invalid license key format.")
 
             val expiryTimestamp = parts[0].toLong(16)
@@ -176,7 +182,6 @@ class MainActivity : AppCompatActivity() {
         return res
     }
 
-    // ==================== ACTIVATION SCREEN ====================
     private fun showActivationUI(statusMsg: String) {
         rootContainer.removeAllViews()
         val deviceId = getDeviceId()
@@ -271,15 +276,15 @@ class MainActivity : AppCompatActivity() {
             layoutParams = lp
             setOnClickListener {
                 val k = keyInput.text.toString().trim()
-                val (ok, days, msg) = verifyLicenseKey(k, deviceId)
-                if (ok) {
+                val res = verifyLicenseKey(k, deviceId)
+                if (res.first) {
                     saveSecureLicense(k, deviceId)
-                    Toast.makeText(this@MainActivity, "Activated ($days days left)!", Toast.LENGTH_SHORT).show()
-                    showDashboardUI(days)
+                    Toast.makeText(this@MainActivity, "Activated (${res.second} days left)!", Toast.LENGTH_SHORT).show()
+                    showDashboardUI(res.second)
                 } else {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Activation Failed")
-                        .setMessage(msg)
+                        .setMessage(res.third)
                         .setPositiveButton("OK", null)
                         .show()
                 }
@@ -299,7 +304,6 @@ class MainActivity : AppCompatActivity() {
         rootContainer.addView(wrapper)
     }
 
-    // ==================== MAIN DASHBOARD & DUAL WEBVIEW ====================
     @SuppressLint("SetJavaScriptEnabled")
     private fun showDashboardUI(daysLeft: Double) {
         rootContainer.removeAllViews()
@@ -312,7 +316,6 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // 1. TOP HEADER BAR
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(BG_CARD)
@@ -340,7 +343,6 @@ class MainActivity : AppCompatActivity() {
         header.addView(tgBtn)
         mainLayout.addView(header)
 
-        // 2. KPI & CONTROL PANEL
         val ctrlCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = makeCardBg(BG_CARD, BORDER_COLOR, 16f)
@@ -353,7 +355,6 @@ class MainActivity : AppCompatActivity() {
             layoutParams = lp
         }
 
-        // Status + Completed + Target Row
         val statsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -389,7 +390,6 @@ class MainActivity : AppCompatActivity() {
         statsRow.addView(targetInput)
         ctrlCard.addView(statsRow)
 
-        // Checkboxes (Follow / Like) + Action Buttons Row
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -454,7 +454,6 @@ class MainActivity : AppCompatActivity() {
         ctrlCard.addView(btnRow)
         mainLayout.addView(ctrlCard)
 
-        // 3. TAB SWITCHER (PR.SOCIAL | INSTAGRAM | CONSOLE LOGS)
         val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(20, 4, 20, 8)
@@ -476,7 +475,6 @@ class MainActivity : AppCompatActivity() {
         }
         mainLayout.addView(tabRow)
 
-        // 4. WORKSPACE STACK (PR WebView, IG WebView, Console Box)
         val workspaceFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -524,7 +522,6 @@ class MainActivity : AppCompatActivity() {
 
         rootContainer.addView(mainLayout)
 
-        // Load PR.SOCIAL & Instagram
         prWebView.loadUrl("https://pr.social/tasks")
         igWebView.loadUrl("https://www.instagram.com/")
     }
@@ -539,7 +536,7 @@ class MainActivity : AppCompatActivity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
-            settings.userAgentString = desktopUA
+            settings.userAgentString = mobileUA
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
@@ -554,7 +551,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== AUTOMATION LOOP ENGINE ====================
     private fun startBot() {
         if (isRunning) return
         if (!doFollow && !doLike) {
@@ -632,8 +628,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             when (engineState) {
-                // STEP 0: Check PR.SOCIAL Task Panel, Skip Comment, Click Start & Extract IG Link
                 0 -> {
+                    val allowFollowStr = if (doFollow) "true" else "false"
+                    val allowLikeStr = if (doLike) "true" else "false"
                     val jsPr = """
                         (function() {
                             const url = window.location.href.toLowerCase();
@@ -646,14 +643,6 @@ class MainActivity : AppCompatActivity() {
                                 return JSON.stringify({status: "NO_TASKS"});
                             }
 
-                            // Ensure Instagram tab selected
-                            const tabs = Array.from(document.querySelectorAll("button, a, div, span"));
-                            const igTab = tabs.find(el => (el.innerText || "").trim() === "Instagram");
-                            if (igTab && !url.includes("instagram")) {
-                                // Click only if tasks not showing
-                            }
-
-                            // Check for Try again or All places taken
                             const retryBtn = Array.from(document.querySelectorAll("button, a")).find(b => /try again/i.test(b.innerText || ""));
                             if (retryBtn) { retryBtn.click(); return JSON.stringify({status: "RETRY_CLICKED"}); }
 
@@ -663,14 +652,12 @@ class MainActivity : AppCompatActivity() {
                                 return JSON.stringify({status: "ALL_TAKEN"});
                             }
 
-                            // Check if Instagram URL link is already visible
                             const links = Array.from(document.querySelectorAll("a"));
                             const igLink = links.find(a => a.href && a.href.toLowerCase().includes("instagram.com/"));
                             if (igLink) {
                                 return JSON.stringify({status: "LINK_READY", url: igLink.href});
                             }
 
-                            // Check Start button & skip Comment tasks
                             const startBtn = Array.from(document.querySelectorAll("button")).find(b => b.offsetParent !== null && (b.innerText || "").trim().startsWith("Start"));
                             if (startBtn) {
                                 const txt = startBtn.innerText.trim();
@@ -689,10 +676,10 @@ class MainActivity : AppCompatActivity() {
                                 const isFollow = panelTxt.includes("follow on instagram");
                                 const isLike = panelTxt.includes("like on instagram");
 
-                                if (isComment || (isFollow && !${doFollow}) || (isLike && !${doLike})) {
+                                if (isComment || (isFollow && !$allowFollowStr) || (isLike && !$allowLikeStr)) {
                                     const allowed = [];
-                                    if (${doFollow}) allowed.push("follow on instagram");
-                                    if (${doLike}) allowed.push("like on instagram");
+                                    if ($allowFollowStr) allowed.push("follow on instagram");
+                                    if ($allowLikeStr) allowed.push("like on instagram");
                                     const alt = Array.from(document.querySelectorAll("div, span, a, p")).find(el => {
                                         const lt = (el.innerText || "").trim().toLowerCase();
                                         return allowed.includes(lt);
@@ -724,7 +711,6 @@ class MainActivity : AppCompatActivity() {
                     handler.postDelayed(this, 1600)
                 }
 
-                // STEP 1: Wait for Instagram Page to Load & Click Follow / Like
                 1 -> {
                     stateTicks++
                     if (stateTicks > 25) {
@@ -735,6 +721,8 @@ class MainActivity : AppCompatActivity() {
                         return
                     }
 
+                    val allowFollowStr = if (doFollow) "true" else "false"
+                    val allowLikeStr = if (doLike) "true" else "false"
                     val jsIg = """
                         (function() {
                             const url = window.location.href.toLowerCase();
@@ -750,7 +738,7 @@ class MainActivity : AppCompatActivity() {
                                 if (document.querySelector("svg[aria-label='Unlike']")) return "ALREADY_DONE";
                                 const likeSvg = document.querySelector("svg[aria-label='Like']");
                                 if (likeSvg) {
-                                    if (!${doLike}) return "DISABLED";
+                                    if (!$allowLikeStr) return "DISABLED";
                                     const btn = likeSvg.closest("button, [role='button']") || likeSvg;
                                     btn.click();
                                     return "CLICKED_LIKE";
@@ -762,7 +750,7 @@ class MainActivity : AppCompatActivity() {
                                     const t = (b.innerText || "").trim();
                                     if (/^(Following|Requested)\b/i.test(t)) return "ALREADY_DONE";
                                     if (/^(Follow|Follow Back)$/i.test(t)) {
-                                        if (!${doFollow}) return "DISABLED";
+                                        if (!$allowFollowStr) return "DISABLED";
                                         b.click();
                                         return "CLICKED_FOLLOW";
                                     }
@@ -799,7 +787,6 @@ class MainActivity : AppCompatActivity() {
                     handler.postDelayed(this, 1500)
                 }
 
-                // STEP 2: Click "Check my follow/like" & "Next task" on PR.SOCIAL
                 2 -> {
                     val jsSubmit = """
                         (function() {
@@ -836,7 +823,6 @@ class MainActivity : AppCompatActivity() {
                     handler.postDelayed(this, 3200)
                 }
 
-                // STEP 3: Skip Failed Task
                 3 -> {
                     prWebView.evaluateJavascript(
                         "Array.from(document.querySelectorAll('button, a')).find(b => /cancel task|skip|next task/i.test(b.innerText || ''))?.click();",
@@ -852,6 +838,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun handlePrResult(raw: String?) {
         try {
+            if (raw == null || raw == "null") return
             val unescaped = JSONObject("{\"v\":$raw}").getString("v")
             val obj = JSONObject(unescaped)
             when (obj.optString("status")) {
@@ -882,13 +869,9 @@ class MainActivity : AppCompatActivity() {
                 "LINK_READY" -> {
                     standbyLogShown = false
                     val targetUrl = obj.optString("url")
-                    if (targetUrl.isNotEmpty() && targetUrl != lastUrlOpened) {
+                    if (targetUrl.isNotEmpty()) {
                         lastUrlOpened = targetUrl
                         appendLog("Opening Instagram target...")
-                        igWebView.loadUrl(targetUrl)
-                        engineState = 1
-                        stateTicks = 0
-                    } else if (targetUrl == lastUrlOpened) {
                         igWebView.loadUrl(targetUrl)
                         engineState = 1
                         stateTicks = 0
@@ -899,7 +882,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== TELEGRAM ALERTS MODAL ====================
     private fun openTelegramModal() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
