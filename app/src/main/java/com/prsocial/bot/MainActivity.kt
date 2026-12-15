@@ -109,7 +109,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     @SuppressLint("HardwareIds")
-    private fun getDeviceId(): String {
+    private fun getHardwareDeviceId(): String {
         val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "UNKNOWN_ID"
         val raw = "$androidId-${Build.BRAND}-${Build.MODEL}-${Build.DEVICE}"
         val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
@@ -158,7 +158,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkSavedLicense(): Triple<Boolean, Double, String> {
-        val deviceId = getDeviceId()
+        val deviceId = getHardwareDeviceId()
         val savedKey = prefs.getString("lic_key", "") ?: ""
         if (savedKey.isEmpty()) return Triple(false, 0.0, "No active license found on this device.")
 
@@ -184,7 +184,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showActivationUI(statusMsg: String) {
         rootContainer.removeAllViews()
-        val deviceId = getDeviceId()
+        val deviceId = getHardwareDeviceId()
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
